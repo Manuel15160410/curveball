@@ -1,4 +1,4 @@
-"""Fastball's window, setup and launcher: python -m installer.gui (Fastball.exe starts it with the bundled Python).
+"""Curveball's window, setup and launcher: python -m installer.gui (Curveball.exe starts it with the bundled Python).
 
 One window, three screens:
 - the install form: the base game and update NSPs, prod.keys and the install folder, filled in from what the setup
@@ -10,7 +10,7 @@ One window, three screens:
   swapped in over this one in its own folder, then started with --update <install folder>, which goes straight to the
   rebuild.
 
-One executable: once the game is built, Fastball.exe starts it at once, without the window (straight_to_game). The
+One executable: once the game is built, Curveball.exe starts it at once, without the window (straight_to_game). The
 window opens instead when there is something to do (no install yet, an install to finish or rebuild, a newer release
 on GitHub: asked at most once a day, in 3 s), with --menu, or with Shift held while it starts.
 
@@ -18,12 +18,12 @@ Portable: the game goes into MLBTS\\ inside the setup folder by default (the fol
 last install folder and the file paths are remembered in launcher.json in the setup folder (paths only, never the keys'
 contents). Setups up to 0.1.5 kept that in %LOCALAPPDATA%\\MLBTS-Native\\setup.json: it is read once and removed.
 
-Command line (Fastball.exe passes its arguments on):
+Command line (Curveball.exe passes its arguments on):
   --menu            open the window even when the game is ready
   --dest DIR        the install to play or manage (default: the last one)
   --update DIR      rebuild that install with this setup (the updater starts the new setup with it)
   --selftest        build every screen and close (tests; no network)
-Every other argument goes to mlb.exe when the game starts: Fastball.exe --fullscreen --fps-limit 120 (mlb.exe
+Every other argument goes to mlb.exe when the game starts: Curveball.exe --fullscreen --fps-limit 120 (mlb.exe
 --help lists them). The setup without a window is python\\python.exe -m installer (installer/cli.py).
 """
 import ctypes
@@ -113,7 +113,7 @@ def save_settings(data):
 
 
 def install_state(dest):
-    """The install's fastball-install.json, or None when dest holds no finished install."""
+    """The install's curveball-install.json, or None when dest holds no finished install."""
     try:
         p = Path(dest)
         if not (p / 'mlb.exe').is_file():
@@ -212,7 +212,7 @@ class App:
             except (AttributeError, OSError):
                 pass
         self.root = tk.Tk()
-        self.root.title('Fastball - MLB The Show 26 for PC')
+        self.root.title('Curveball - MLB The Show 26 for PC')
         # Tk sizes fonts by the display scale but not pixel sizes: px() scales those (1.5 at 150%)
         self.scale = max(1.0, self.root.winfo_fpixels('1i') / 96)
         w, h = self.px(820), min(self.px(700), self.root.winfo_screenheight() - self.px(80))
@@ -254,9 +254,9 @@ class App:
             cleanup = threading.Timer(5, shutil.rmtree, (ROOT / layouts.UPDATE_DIR,), {'ignore_errors': True})
             cleanup.daemon = True   # never keeps the process after the window
             cleanup.start()
-        if not selftest and not LAYOUT.dev and (ROOT / 'Fastball.exe').is_file():
-            # an older setup's updater (0.1.5 and before) unpacked this release and started its Fastball.exe copy
-            # (update.py): that launcher has ended by now, and Fastball.exe is the one to run from here on
+        if not selftest and not LAYOUT.dev and (ROOT / 'Curveball.exe').is_file():
+            # an older updater may have left its own launcher copy beside this one (layout.LEGACY_ENTRIES): the new
+            # one is the exe next to this window, that copy is not run again
             for name in layouts.LEGACY_ENTRIES:
                 gone = threading.Timer(3, lambda p=ROOT / name: p.unlink(missing_ok=True) if p.is_file() else None)
                 gone.daemon = True
@@ -329,12 +329,12 @@ class App:
         self.boxes = {k: self.check_image(size, *v) for k, v in {
             'off': (SURFACE, BORDER, False), 'off_hover': (SURFACE_HI, MUTED, False),
             'on': (ACCENT, ACCENT, True), 'on_hover': (ACCENT_HI, ACCENT_HI, True)}.items()}
-        if 'Fastball.indicator' not in s.element_names():
-            s.element_create('Fastball.indicator', 'image', self.boxes['off'],
+        if 'Curveball.indicator' not in s.element_names():
+            s.element_create('Curveball.indicator', 'image', self.boxes['off'],
                              ('selected', 'active', self.boxes['on_hover']), ('selected', self.boxes['on']),
                              ('active', self.boxes['off_hover']), width=size + px(10), sticky='w')
         s.layout('TCheckbutton', [('Checkbutton.padding', {'sticky': 'nswe', 'children': [
-            ('Fastball.indicator', {'side': 'left', 'sticky': ''}),
+            ('Curveball.indicator', {'side': 'left', 'sticky': ''}),
             ('Checkbutton.label', {'side': 'left', 'sticky': 'nswe'})]})])
         s.configure('TCheckbutton', background=BG, foreground=TEXT, padding=(0, px(3)))
         s.map('TCheckbutton', background=[('active', BG)], foreground=[('disabled', DIM), ('active', HEADER_FG)])
@@ -407,7 +407,7 @@ class App:
             tk.Frame(h, width=px(10), bg=HEADER_BG).pack(side='left', padx=(px(10), 0), pady=(px(4), px(14)))
         titles = tk.Frame(h, bg=HEADER_BG)
         titles.pack(side='left')
-        tk.Label(titles, text='Fastball', bg=HEADER_BG, fg=HEADER_FG, font=(SEMI, 15)).pack(anchor='w')
+        tk.Label(titles, text='Curveball', bg=HEADER_BG, fg=HEADER_FG, font=(SEMI, 15)).pack(anchor='w')
         tk.Label(titles, text='MLB The Show 26 for PC', bg=HEADER_BG, fg=MUTED, font=('Segoe UI', 9)).pack(
             anchor='w')
         tk.Label(h, text=f'v{LAYOUT.release}', bg=SURFACE, fg=MUTED, font=('Segoe UI', 9), padx=px(10),
@@ -767,7 +767,7 @@ class App:
         installed = state.get('release') or 'unknown'
         outdated = setup_newer_than(installed)
         tips = ('In the game: F1 opens the settings menu, F11 switches full screen. Controllers: Xbox and '
-                'PlayStation pads work; the keyboard works too.\nFrom now on Fastball.exe starts the game '
+                'PlayStation pads work; the keyboard works too.\nFrom now on Curveball.exe starts the game '
                 'straight away; hold Shift while starting it (or pass --menu) to open this window. It checks for new '
                 'versions of the port once a day; an update keeps your game files, saves and settings.')
         ttk.Label(self.footer(b), text=tips, wraplength=self.wrap, style='Small.TLabel', justify='left').pack(
