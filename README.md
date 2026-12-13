@@ -151,7 +151,14 @@ prints `FATAL:` with host frames that can be symbolized with `llvm-symbolizer`.
 Changes to vendored upstream files are marked `fastball` in the source with a comment explaining the case that
 needed them.
 
-## Credits and reference projects
+## Credits and thanks
+
+This repository is a standalone fork of **[sam110411/fastball](https://github.com/sam110411/fastball)** — the original
+**Fastball** project by its author (sam110411): the MLB The Show 26 port this work builds on, including all of the
+game-facing reverse engineering, the setup/launcher and the packaging. Everything here is downstream of that project;
+if you are looking for the original release line, that is the repository to visit.
+
+### Upstream and reference projects
 
 This port stands on the work of the Switch recompilation community. Its generator and runtime come from:
 
