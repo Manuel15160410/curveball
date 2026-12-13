@@ -2,21 +2,16 @@
 
 The launcher asks GitHub's API for the latest release of the project (one small request, no data about the player sent;
 nothing is checked in --selftest). When its version is newer than this setup's, the launcher offers the update:
-download() fetches Fastball-<version>-windows.zip, checks it against the SHA-256 GitHub lists for the file, and
-unpacks it into <setup folder>/.update/Fastball-<version>/. start_apply() then starts that release's own Python on
+download() fetches Curveball-<version>-windows.zip, checks it against the SHA-256 GitHub lists for the file, and
+unpacks it into <setup folder>/.update/Curveball-<version>/. start_apply() then starts that release's own Python on
 apply() and the launcher quits: apply() waits for it to end, moves the new release's files over the old ones (the old
-ones go to .update/old-<time>/, and come back if anything fails), and starts the new Fastball.exe with --update
+ones go to .update/old-<time>/, and come back if anything fails), and starts the new Curveball.exe with --update
 <install folder>, which rebuilds mlb.exe. The game files, saves, settings, logs and launcher.json are never touched:
 apply() moves only what a release holds (layout.RELEASE_ENTRIES). The next window removes .update/.
 
-So the port stays in one folder (portable). Setups up to 0.1.5 unpacked each update beside the old setup folder, or
-into %LOCALAPPDATA%; they still do that when they update to this one, which then works from the new folder.
+So the port stays in one folder (portable) and the update happens inside it.
 
-Releases are named Fastball-<version>-windows.zip (the launcher Fastball.exe) from 0.2.0; up to 0.1.5 they were
-MLBTS-Setup-<version>-windows.zip (MLBTS-Setup.exe), and the updaters of those setups look only for that name and start
-only MLBTS-Setup.exe. So a release also carries MLBTS-Setup-<version>-windows.zip, the same folder plus a copy of the
-launcher as MLBTS-Setup.exe (tools/make_release.py); the window removes that copy once it runs (gui.py). This updater
-takes either name, Fastball's first.
+Releases are named Curveball-<version>-windows.zip (the launcher Curveball.exe). This updater takes that name only.
 
     python -m installer.update --apply NEW --root ROOT [--wait PID] [--dest DIR]
 """
@@ -38,11 +33,11 @@ from pathlib import Path
 
 from . import layout as layouts
 
-REPO = 'sam110411/fastball'
+REPO = 'Manuel15160410/curveball'
 API = f'https://api.github.com/repos/{REPO}/releases/latest'
-ASSET = re.compile(r'^(Fastball|MLBTS-Setup)-(\d+(?:\.\d+)*)-windows\.zip$')   # MLBTS-Setup: up to 0.1.5
-HEADERS = {'User-Agent': 'Fastball', 'Accept': 'application/vnd.github+json'}
-LAUNCHERS = ('Fastball.exe', 'MLBTS-Setup.exe')   # a setup folder's launcher: this one's, an older one's
+ASSET = re.compile(r'^Curveball-(\d+(?:\.\d+)*)-windows\.zip$')
+HEADERS = {'User-Agent': 'Curveball', 'Accept': 'application/vnd.github+json'}
+LAUNCHERS = ('Curveball.exe',)
 
 
 class Cancelled(Exception):
@@ -68,7 +63,6 @@ def latest(timeout=10):
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
         rel = json.load(r)
     assets = [(a, ASSET.match(a.get('name') or '')) for a in rel.get('assets') or []]
-    assets.sort(key=lambda am: not (am[1] and am[1].group(1) == 'Fastball'))   # Fastball's zip first
     for a, m in assets:
         if m and a.get('browser_download_url'):
             digest = a.get('digest') or ''
@@ -91,11 +85,11 @@ def download(info, setup_root, progress=None, cancel=None):
     """Download, check and unpack info's setup; returns the new setup folder. progress(text, done, total) is called
     as it goes; cancel() returning true stops it (Cancelled). Raises OSError / ValueError on failure."""
     parent = Path(setup_root).resolve() / layouts.UPDATE_DIR
-    folder = parent / f'Fastball-{info["version"]}'
+    folder = parent / f'Curveball-{info["version"]}'
     if ready(folder, info['version']):
         return folder
     parent.mkdir(parents=True, exist_ok=True)
-    zpath = parent / f'Fastball-{info["version"]}-windows.zip'
+    zpath = parent / f'Curveball-{info["version"]}-windows.zip'
     part = zpath.with_name(zpath.name + '.part')
     h = hashlib.sha256()
     req = urllib.request.Request(info['url'], headers={'User-Agent': HEADERS['User-Agent']})
@@ -123,7 +117,7 @@ def download(info, setup_root, progress=None, cancel=None):
     except BaseException:
         part.unlink(missing_ok=True)
         raise
-    stage = parent / f'.Fastball-{info["version"]}-unpacking'
+    stage = parent / f'.Curveball-{info["version"]}-unpacking'
     shutil.rmtree(stage, ignore_errors=True)
     try:
         with zipfile.ZipFile(zpath) as z:
@@ -247,7 +241,7 @@ def main(argv=None):
             if os.name == 'nt':
                 ctypes.windll.user32.MessageBoxW(
                     None, f'The update could not be installed: {e}\n\nThe previous version is still in place. The '
-                    f'details are in {f.name}.', 'Fastball - update', 0x10)
+                    f'details are in {f.name}.', 'Curveball - update', 0x10)
         launcher = next((a.root / x for x in LAUNCHERS if (a.root / x).is_file()), a.root / LAUNCHERS[0])
         args = [str(launcher)] + (['--update', str(a.dest)] if ok and a.dest else [])
         log('update: starting ' + ' '.join(args))

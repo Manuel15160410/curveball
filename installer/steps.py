@@ -9,7 +9,7 @@
     packages   optional: Road to the Show's Packages, offline (tools/packages, runtime/mlb/packages.c); the same
     finish   always: mlb.cfg, the shader translator, DLSS and FSR for the graphics card, shortcuts, a Ryujinx save (optional), clean up
 
-fastball-install.json in the install folder records each finished step with a key: a fingerprint of what its output
+curveball-install.json in the install folder records each finished step with a key: a fingerprint of what its output
 depends on. A step whose recorded key matches and whose output is still there is skipped. So a cancelled setup resumes
 where it stopped, and a newer release on an existing folder only rebuilds mlb.exe (its key holds the release version):
 the game files are not needed again.
@@ -38,7 +38,7 @@ from pathlib import Path
 from . import detect
 from .layout import GAME_VERSIONS
 
-STATE = 'fastball-install.json'
+STATE = 'curveball-install.json'
 LEGACY_STATE = 'mlbts-install.json'   # its name up to 0.1.5: read when there is no STATE, and replaced by it
 
 
@@ -621,7 +621,7 @@ class Finish(Step):
         if opt.shortcut:
             rep.progress(self.id, 'Making shortcuts', force=True)
             # the launcher when there is one: it starts the game at once and checks for updates once a day
-            launcher = ctx.layout.root / 'Fastball.exe'
+            launcher = ctx.layout.root / 'Curveball.exe'
             shortcuts(launcher if launcher.is_file() and not ctx.layout.dev else dest / 'mlb.exe', dest / 'mlb.exe')
         if opt.import_save:
             rep.progress(self.id, 'Copying your Ryujinx save', force=True)
@@ -687,11 +687,11 @@ def shortcuts(exe, icon):
     player ticks the option (off by default: the port is portable and keeps to its folder)."""
     script = ("$w = New-Object -ComObject WScript.Shell; "
               "foreach ($d in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) { "
-              "$s = $w.CreateShortcut((Join-Path $d 'MLB The Show 26.lnk')); $s.TargetPath = $env:FASTBALL_EXE; "
-              "$s.WorkingDirectory = (Split-Path $env:FASTBALL_EXE); $s.IconLocation = $env:FASTBALL_ICON + ',0'; "
-              "$s.Description = 'MLB The Show 26 (Fastball)'; $s.Save() }")
+              "$s = $w.CreateShortcut((Join-Path $d 'MLB The Show 26.lnk')); $s.TargetPath = $env:CURVEBALL_EXE; "
+              "$s.WorkingDirectory = (Split-Path $env:CURVEBALL_EXE); $s.IconLocation = $env:CURVEBALL_ICON + ',0'; "
+              "$s.Description = 'MLB The Show 26 (Curveball)'; $s.Save() }")
     subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-                   env=dict(os.environ, FASTBALL_EXE=str(exe), FASTBALL_ICON=str(icon)), capture_output=True,
+                   env=dict(os.environ, CURVEBALL_EXE=str(exe), CURVEBALL_ICON=str(icon)), capture_output=True,
                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
 
 

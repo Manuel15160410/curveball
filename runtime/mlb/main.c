@@ -388,7 +388,7 @@ static void cli_say(int error, const char *text, int with_settings) {
     char box[2400];
     snprintf(box, sizeof box, "%s%s", text, with_settings ? "\nmlb.exe --help in a console window lists every "
              "setting." : "");
-    plat_message(error ? "Fastball: wrong command line" : "Fastball", box);
+    plat_message(error ? "Curveball: wrong command line" : "Curveball", box);
 }
 
 static int usage_error(const char *fmt, const char *arg) {
@@ -439,7 +439,7 @@ static const char *beside_exe(const char *p) {
 
 int main(int argc, char **argv) {
     mem_init();   // first: claim the guest address space before anything else can land there
-    rt_log("version: Fastball %s, game MLB The Show 26 %s", rt_port_version, rt_game_build);
+    rt_log("version: Curveball %s, game MLB The Show 26 %s", rt_port_version, rt_game_build);
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
     plat_crash_hook(crash_handler);
@@ -455,13 +455,13 @@ int main(int argc, char **argv) {
             *path = argv[i];
         } else if (!strcmp(a, "--help") || !strcmp(a, "-h") || !strcmp(a, "/?")) {
             char text[sizeof USAGE + 200];
-            snprintf(text, sizeof text, "Fastball %s: MLB The Show 26 for PC, game version %s\n\n%s", rt_port_version,
+            snprintf(text, sizeof text, "Curveball %s: MLB The Show 26 for PC, game version %s\n\n%s", rt_port_version,
                      rt_game_build, USAGE);
             cli_say(0, text, 1);
             return 0;
         } else if (!strcmp(a, "--version")) {
             char text[200];
-            snprintf(text, sizeof text, "Fastball %s, MLB The Show 26 %s\n", rt_port_version, rt_game_build);
+            snprintf(text, sizeof text, "Curveball %s, MLB The Show 26 %s\n", rt_port_version, rt_game_build);
             cli_say(0, text, 0);
             return 0;
         } else if (!strcmp(a, "--boot")) {

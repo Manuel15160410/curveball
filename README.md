@@ -1,8 +1,9 @@
-# Fastball: MLB The Show 26, native on Windows
+# Curveball: MLB The Show 26, native on Windows
 
-Fastball is a native Windows port of MLB The Show 26 for Switch.
-
-<a href="https://recomplauncher.com/game/mlbts-native"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+Curveball is a native Windows port of MLB The Show 26 for Switch. It is a fork of
+[Fastball](https://github.com/sam110411/fastball) (itself built on TotK Recomp and the Switch recompilation community),
+published under its own name with its own releases. Changes so far: a fix that stops the game from dying with
+`am: message queue full` when the window loses and regains focus in quick bursts.
 
 A static recompilation of **MLB The Show 26** (Nintendo Switch, version **1.0.20**; 1.0.15 also works) into a native Windows x86-64
 program. The game's ARM64 code is translated to C ahead of time, compiled with clang, and linked against a small
@@ -27,15 +28,15 @@ Game versions 1.0.20 (the latest) and 1.0.15 are supported; other versions are n
 
 ## Playing it
 
-1. Download `Fastball-<version>-windows.zip` from [Releases](https://github.com/sam110411/fastball/releases),
-   unpack it where you want the game to live (it needs about 40 GB there) and start **`Fastball.exe`**.
+1. Download `Curveball-<version>-windows.zip` from [Releases](https://github.com/Manuel15160410/curveball/releases),
+   unpack it where you want the game to live (it needs about 40 GB there) and start **`Curveball.exe`**.
 2. The setup looks for your game files and keys by itself (Ryujinx's and yuzu's folders, Downloads, Desktop, ...).
    Check what it found, pick anything missing, and press **Install**.
-3. After about 10 minutes, press **Play**. From then on, `Fastball.exe` starts the game straight away (hold Shift
+3. After about 10 minutes, press **Play**. From then on, `Curveball.exe` starts the game straight away (hold Shift
    while starting it for its window: updates, repair, save import).
 
 Everything stays in that folder: the game goes into `MLBTS\`, and deleting the folder removes the port. Flags work too:
-`Fastball.exe --fullscreen --fps-limit 120` (`MLBTS\mlb.exe --help` lists every setting).
+`Curveball.exe --fullscreen --fps-limit 120` (`MLBTS\mlb.exe --help` lists every setting).
 
 The download contains no part of the game. The setup builds the game on your PC from your own files: the base game and
 the 1.0.20 update (or 1.0.15) as NSP files dumped from your Switch, and your `prod.keys`. It needs about 40 GB free. To update the

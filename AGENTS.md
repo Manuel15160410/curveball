@@ -1,4 +1,4 @@
-# AGENTS.md — Fastball, the MLB The Show 26 native Windows port
+# AGENTS.md — Curveball, the MLB The Show 26 native Windows port
 
 Native Windows x86-64 static recompilation of **MLB The Show 26 for Switch, version 1.0.20** (the dev tree's version; 1.0.15 stays supported, see "Game
 versions" below; no other versions).
@@ -13,7 +13,7 @@ Windows 11). Most current work is graphics correctness (wrong or missing images,
 - **Performance comes first.** The user notices any fps loss. Diagnostics must cost nothing during normal play: gate
   them behind F12, a cfg knob or RenderDoc. Remove test code that slows the game once it has done its job.
 - They want real fixes backed by evidence, not rounds of guesses. Trace the cause (RenderDoc, logs), then fix.
-- Commit normal development to `dev` and push it to GitHub (`origin`, https://github.com/sam110411/fastball); not to
+- Commit normal development to `dev` and push it to GitHub (`origin`, https://github.com/Manuel15160410/curveball); not to
   `main` unless the user asks. Commit only the
   files of the task; the user may have uncommitted work of their own in the tree. End each commit message with the
   `Co-Authored-By:` line the session gives.
@@ -38,7 +38,7 @@ Windows 11). Most current work is graphics correctness (wrong or missing images,
 | `runtime/mlb/` | MLB layer: `main.c` (log, crash reporter), `boot.c`, `cfg.c` (all settings), `services.c`, `hid.c` (input) |
 | `runtime/gfx/` | NVN front end and Vulkan back end (from TotK), present, window, RenderDoc support (`rdoc.c`) |
 | `tools/` | Build, extraction and analysis scripts (below) |
-| `installer/` | The player's setup and launcher (`Fastball.exe`): extracts their files, builds `mlb.exe` on their PC (`docs/release.md`) |
+| `installer/` | The player's setup and launcher (`Curveball.exe`): extracts their files, builds `mlb.exe` on their PC (`docs/release.md`) |
 | `docs/` | `recon-report.md` (binary facts), `runtime-port.md` (build and boot), `graphics-plan.md` |
 | `work/` (ignored) | `gen/` generated C, `build/` exe and logs, `profile/` saves and captures, `romfs/`, `scratch/` |
 | `refs/` (ignored) | Reference checkouts: TotK Recomp (primary), Astral Chain Recomp, Power Moon Recomp |
@@ -100,22 +100,17 @@ MSVC-only APIs): check with `tools/build.py --toolchain work/toolchain/llvm-ming
 work/build-mingw`. Details: `docs/release.md`.
 
 The release keeps to RecompLauncher's standards for recomp projects (`docs/release.md`, "Portable and one
-executable", "Command line"): one program to run (`Fastball.exe` starts the built game without a window), portable
+executable", "Command line"): one program to run (`Curveball.exe` starts the built game without a window), portable
 (the game in `MLBTS\` inside the setup folder, the setup's memory in `launcher.json` there, updates swapped in place,
 nothing in `%LOCALAPPDATA%` or shortcuts unless asked), and a flag for every choice (`mlb.exe --help`: every `cfg.c`
 setting is a flag). A new setting needs no extra flag code, but anything new the setup writes must stay in its folder.
 
 Publishing a version: bump `VERSION`, write `docs/release-notes-<version>.md`, commit and push, run
-`tools/make_release.py`, then `gh release create v<version> work/release/Fastball-<version>-windows.zip
-work/release/MLBTS-Setup-<version>-windows.zip --target <full commit SHA> --title "Fastball <version>" --notes-file
-docs/release-notes-<version>.md` (a short SHA
-is refused). Players' launchers (0.1.1 and later) find the newest release through GitHub's API and update from it
-(`installer/update.py`): the assets must keep the names `Fastball-<version>-windows.zip` and
-`MLBTS-Setup-<version>-windows.zip` (the second, with a copy of the launcher as `MLBTS-Setup.exe`, is the only one the
-updaters of setups 0.1.1 to 0.1.5 find and can start). The GitHub repository was renamed from `mlbts-native` to `fastball`
-(2026-11-22, before 0.2.0): GitHub redirects the old URLs, so the updaters of 0.1.x (which ask
-`repos/sam110411/mlbts-native`) still find new releases. Never create a repository named `mlbts-native` under the same
-account: that would end the redirect.
+`tools/make_release.py`, then `gh release create v<version> work/release/Curveball-<version>-windows.zip
+--target <full commit SHA> --title "Curveball <version>" --notes-file
+docs/release-notes-<version>.md` (a short SHA is refused). Players' launchers find the newest release through
+GitHub's API and update from it (`installer/update.py`): the only asset the updater accepts is
+`Curveball-<version>-windows.zip`, published on the `Manuel15160410/curveball` releases.
 
 ## Logs and crash reports
 

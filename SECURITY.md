@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-Security fixes are provided only for the **latest release** of Fastball (`VERSION`, currently `0.1.4`), targeting offline play on Nintendo Switch game versions **1.0.20** (primary) and **1.0.15**.
+Security fixes are provided only for the **latest release** of Curveball (`VERSION`, currently `0.1.0`), targeting offline play on Nintendo Switch game versions **1.0.20** (primary) and **1.0.15**.
 
 | Target | Supported |
 |---|---|
-| Latest Fastball release (`0.1.4`) | Yes |
-| Older Fastball releases | No (update to the latest release) |
+| Latest Curveball release (`0.1.0`) | Yes |
+| Older Curveball releases | No (update to the latest release) |
 | Switch game versions `1.0.20` and `1.0.15` (offline only) | Yes |
 | Other Switch game versions | No |
 
@@ -23,13 +23,13 @@ Please report security vulnerabilities privately through **GitHub Private Vulner
 
 ### What to Include
 
-- Fastball version (from `VERSION`) and Switch game version (`1.0.20` or `1.0.15`)
+- Curveball version (from `VERSION`) and Switch game version (`1.0.20` or `1.0.15`)
 - Affected component or file path, if known
 - Clear steps to reproduce or proof of concept (without proprietary game files or keys)
 
 ### Response Expectations
 
-This is a fan project maintained on a best-effort basis. Reports are triaged as time permits, and coordinated disclosure is preferred after a patched Fastball release is published.
+This is a fan project maintained on a best-effort basis. Reports are triaged as time permits, and coordinated disclosure is preferred after a patched Curveball release is published.
 
 ## Scope
 
@@ -44,6 +44,6 @@ Security issues affecting the user's host system, keys, or build/update supply c
 
 ### Out of Scope (for Security Advisories)
 
-- Normal game bugs, crashes, or graphics/audio issues — please report those as regular [GitHub Issues](https://github.com/sam110411/fastball/issues) (with `logs/mlb.log`) rather than private security reports, unless they allow escaping the host filesystem or runtime boundary.
+- Normal game bugs, crashes, or graphics/audio issues — please report those as regular [GitHub Issues](https://github.com/Manuel15160410/curveball/issues) (with `logs/mlb.log`) rather than private security reports, unless they allow escaping the host filesystem or runtime boundary.
 - Online play, Diamond Dynasty, or Nintendo/Sony network services (explicitly out of scope; see [README.md](README.md) and [CONTRIBUTING.md](CONTRIBUTING.md)).
 - Requests for encryption keys, game dumps, or assistance with piracy.
