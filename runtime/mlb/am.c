@@ -36,14 +36,37 @@ static uint32_t event_copy(AmEvent *e) {
 
 // ---- the applet message queue (ICommonStateGetter GetEventHandle / ReceiveMessage). Its event stays signalled
 // while messages wait, as am does.
+//
+// Focus changes carry no payload: the application re-reads the live focus state (GetCurrentFocusState) when it handles
+// the message. A second FocusStateChanged already pending in the queue therefore tells the game nothing new, so pushes
+// are coalesced against what is queued, and a full queue drops the oldest message instead of killing the process.
+// Windows can deliver WM_ACTIVATEAPP in bursts (an overlay, focus theft, the user Alt-Tabbing) while the game cannot
+// drain the queue — for instance inside a very long frame — and dying because a cosmetic notification did not fit was
+// the "am: message queue full" fatal seen with the game pausing and then crashing out of the match.
 static PlatMutex msg_lock = PLAT_MUTEX_INIT;
 static AmEvent msg_event;
 static uint32_t msg_queue[16];
 static unsigned msg_count;
 static int msg_started;
+static unsigned msg_dropped;   // focus messages coalesced or evicted; reported once, then every 64th
+
+static void msg_drop_note(void) {
+    if (++msg_dropped == 1 || (msg_dropped & 0x3f) == 0)
+        rt_log("am: message queue full; dropped a message (%u dropped so far)", msg_dropped);
+}
 
 static void msg_push(uint32_t m) {   // holding msg_lock
-    if (msg_count == sizeof msg_queue / sizeof *msg_queue) rt_fatal("am: message queue full");
+    if (m == MSG_FOCUS_STATE_CHANGED) {
+        for (unsigned i = 0; i < msg_count; i++)
+            if (msg_queue[i] == MSG_FOCUS_STATE_CHANGED) return;   // one pending is enough
+    }
+    if (msg_count == sizeof msg_queue / sizeof *msg_queue) {
+        // Full: drop the oldest message. A focus message already pending was coalesced above; whatever is oldest here
+        // is staler than the new one, and losing it is better than aborting the game over a notification.
+        memmove(msg_queue, msg_queue + 1, (msg_count - 1) * sizeof *msg_queue);
+        msg_count--;
+        msg_drop_note();
+    }
     msg_queue[msg_count++] = m;
     if (!msg_event.w) msg_event.w = kern_event_new();
     kern_event_signal(msg_event.w);
