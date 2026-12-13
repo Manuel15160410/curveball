@@ -2,7 +2,7 @@
     "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
     "format": 1,
     "name": "MLB The Show 26",
-    "repo": "sam110411/fastball",
+    "repo": "Manuel15160410/curveball",
     "min": "0.90.0-beta.27",
     "requires": [
         "start",
@@ -126,8 +126,7 @@
     "start": {
         "program": [
             "MLBTS/mlb.exe",
-            "Fastball.exe",
-            "MLBTS-Setup.exe"
+            "Curveball.exe"
         ]
     },
     "exit_codes": {

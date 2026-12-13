@@ -1,4 +1,4 @@
-# Contributing to Fastball
+# Contributing to Curveball
 
 Thank you for your interest in contributing to the native Windows port of **MLB The Show 26** (Nintendo Switch, version **1.0.20**; 1.0.15 is still supported).
 
