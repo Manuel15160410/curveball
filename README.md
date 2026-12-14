@@ -1,187 +1,97 @@
-# Curveball: MLB The Show 26, native on Windows
-
-Curveball is a native Windows port of MLB The Show 26 for Switch. It is a fork of
-[Fastball](https://github.com/sam110411/fastball) (itself built on TotK Recomp and the Switch recompilation community),
-published under its own name with its own releases. Changes so far: a fix that stops the game from dying with
-`am: message queue full` when the window loses and regains focus in quick bursts.
-
-A static recompilation of **MLB The Show 26** (Nintendo Switch, version **1.0.20**; 1.0.15 also works) into a native Windows x86-64
-program. The game's ARM64 code is translated to C ahead of time, compiled with clang, and linked against a small
-host runtime that stands in for the Switch's operating system, GPU API and audio.
+# Curveball — MLB The Show 26, native on Windows
 
 ![Pitching screen](docs/img/pitching-screen.jpg)
 
-> **Fan project.** This project is not affiliated with, endorsed by, or connected to Sony Interactive Entertainment,
-> San Diego Studio, MLB, or Nintendo. It contains no game code, game assets or keys. You must supply your own legally
-> obtained copy of the game.
+A native Windows port of **MLB The Show 26** for Nintendo Switch, built from your own game files. It is a **standalone fork of [Fastball](https://github.com/sam110411/fastball)**, the original project by **sam110411** — created by, and maintained by, **[Manuel15160410](https://github.com/Manuel15160410)**.
+
+> **Fan project.** Not affiliated with, endorsed by, or connected to Sony Interactive Entertainment, San Diego Studio, MLB or Nintendo. It contains **no game code, game assets or keys**. You must supply your own legally obtained copy of the game.
+
+---
+
+## What it is
+
+A static recompilation of **MLB The Show 26** (Switch 1.0.20; 1.0.15 also works) into a native Windows x86-64 program. The game's ARM64 code is translated to C ahead of time, compiled with clang, and linked against a small host runtime that stands in for the Switch's operating system, GPU API and audio.
+
+- **100+ fps** on a Ryzen 5 5600X + RTX 3060 Ti machine; boots to menus, Exhibition, Road to the Show and Franchise, all offline.
+- Built for **your** PC from **your** game files; nothing is uploaded anywhere.
 
 ## Status
 
-Playable offline. The game boots, the menus work, and Exhibition, Road to the Show and Franchise run at 100+ fps on the
-development machine (Ryzen 5 5600X, RTX 3060 Ti, Windows 11).
+| | |
+|---|---|
+| Playable | Exhibition, Road to the Show, Franchise, menus, local saves — offline |
+| Game versions | 1.0.20 (latest) and 1.0.15 |
+| Currently working on | Graphics correctness (some images/lighting), performance |
 
-**Scope:** offline play only (exhibition, Road to the Show, Franchise, menus, local saves). Online play and Diamond
-Dynasty are out of scope.
+Out of scope: online play and Diamond Dynasty.
 
-**Known problems:** current work is graphics correctness (some wrong or missing images, lighting) and performance.
-Game versions 1.0.20 (the latest) and 1.0.15 are supported; other versions are not.
+## Quick start
 
-## Playing it
+1. Download `Curveball-<version>-windows.zip` from **[Releases](https://github.com/Manuel15160410/curveball/releases)**, unpack it somewhere (needs ~40 GB), run **`Curveball.exe`**.
+2. The setup finds your game files and keys by itself (Ryujinx/yuzu folders, Downloads, Desktop…). Check what it found, fix anything missing, press **Install**.
+3. After about 10 minutes press **Play**. Later runs start the game straight away (hold **Shift** for the launcher window: updates, repair, save import).
 
-1. Download `Curveball-<version>-windows.zip` from [Releases](https://github.com/Manuel15160410/curveball/releases),
-   unpack it where you want the game to live (it needs about 40 GB there) and start **`Curveball.exe`**.
-2. The setup looks for your game files and keys by itself (Ryujinx's and yuzu's folders, Downloads, Desktop, ...).
-   Check what it found, pick anything missing, and press **Install**.
-3. After about 10 minutes, press **Play**. From then on, `Curveball.exe` starts the game straight away (hold Shift
-   while starting it for its window: updates, repair, save import).
+Everything stays in that folder; deleting it removes the port. Settings are flags too: `Curveball.exe --fullscreen --fps-limit 120` (see `MLBTS\mlb.exe --help`).
 
-Everything stays in that folder: the game goes into `MLBTS\`, and deleting the folder removes the port. Flags work too:
-`Curveball.exe --fullscreen --fps-limit 120` (`MLBTS\mlb.exe --help` lists every setting).
-
-The download contains no part of the game. The setup builds the game on your PC from your own files: the base game and
-the 1.0.20 update (or 1.0.15) as NSP files dumped from your Switch, and your `prod.keys`. It needs about 40 GB free. To update the
-port, press **Download and update** when the setup offers it (it checks once a day), or start a newer setup and press
-**Update**; your game files, saves and settings stay. How the setup works and how a
-release is made: [docs/release.md](docs/release.md).
+How the setup and the release process work: [docs/release.md](docs/release.md).
 
 ## Features
 
-- Native Windows executable, Vulkan 1.3 renderer. Switch shaders are translated at run time.
-- Switch saves are used as they are: a Ryujinx save can be imported (the setup offers it, or `mlb.exe --import-save`).
-- Road to the Show equipment without a connection, as an option of the setup: every item, with its picture, owned
-  from the start ([`tools/equipment`](tools/equipment/README.md)).
-- Road to the Show's Packages without a connection, as another option of the setup: the game earns and opens its
-  equipment packs against a small server on the player's own PC ([`tools/packages`](tools/packages/README.md)).
-  Nothing is sent anywhere, and it is off unless turned on.
-- Xbox and PlayStation controllers (through SDL3) with rumble, one player per controller (up to 4) for local
-  multiplayer. The game's button prompts follow player 1's controller.
-- Keyboard and mouse.
-- Resolution options: output size, render scale, FSR 1, NVIDIA DLSS / DLAA and AMD FSR 3.1 / FSR 4 (the setup
-  downloads the DLSS and FSR libraries for the graphics card from NVIDIA's and AMD's repositories; they are not
-  shipped here).
-- FXAA, anisotropic filtering, shadow quality options, colour presets, HDR output, field-of-view and aspect options.
-- In-game settings menu, performance overlay, fullscreen toggle (F11).
-- Frame rate limit from 30 to 240 fps or the monitor's rate, at the game's normal speed
-  ([docs/frame-rate.md](docs/frame-rate.md)).
-- Software-mixed 5.1 audio output through WASAPI.
-- Built-in diagnostics for graphics bugs: frame capture (F12), draw logs, RenderDoc support.
+- **Native Windows** executable; **Vulkan 1.3** renderer; Switch shaders translated at run time.
+- Switch saves as-is; a **Ryujinx save** can be imported (setup option, or `mlb.exe --import-save`).
+- **Offline Road to the Show** purchases and packs: full equipment catalog with pictures from the start, or a local pack server — off by default.
+- **Controllers**: Xbox and PlayStation (SDL3), one player per pad (up to 4) for local multiplayer; XInput mode optional; keyboard and mouse supported.
+- **Graphics**: DLSS / DLAA, FSR 3.1 / FSR 4, FSR 1, HDR10, anisotropic filtering, colour presets, resolution/render-scale options, field-of-view.
+- **Audio**: software-mixed 5.1 through WASAPI.
+- **Diagnostics**: frame capture (F12), draw logs, RenderDoc support, performance overlay.
+- Every setting is a `KEY=VALUE` in `mlb.cfg` or an `MLB_<KEY>` environment variable; the full list is [`runtime/mlb/cfg.c`](runtime/mlb/cfg.c).
 
-Every setting is a `KEY=VALUE` line in `mlb.cfg` next to `mlb.exe` (or an environment variable named `MLB_<KEY>`). The
-full list is the table in [`runtime/mlb/cfg.c`](runtime/mlb/cfg.c).
-
-## System requirements
+## Requirements
 
 | | Minimum |
 |---|---|
 | OS | Windows 10/11, 64-bit |
 | CPU | x86-64 with AVX2 |
 | GPU | Vulkan 1.3 capable (an NVIDIA RTX card is needed for DLSS) |
-| RAM | 16 GB recommended; the page file should be large (RenderDoc captures need much more) |
-| Disk | About 40 GB for the extracted game data, plus the build |
+| RAM | 16 GB recommended |
+| Disk | ~40 GB for the extracted game, plus ~2 GB for the build |
 
-## Game files
+You also need: the base game and the 1.0.20 (or 1.0.15) update as `.nsp` dumps from your own Switch, and your own `prod.keys` / `title.keys`. Nothing else — no game content is shipped here.
 
-Nothing from the game is included. You need:
+## Documentation
 
-- the base game and the 1.0.20 update (or 1.0.15), dumped from your own Switch (`.nsp` files), and
-- your own `prod.keys` and `title.keys`. By default the tools read them from `%APPDATA%/Ryujinx/system/`. They are
-  passed by path and never printed or copied.
-
-Dumps, extracted data and builds live in `gamefiles/` and `work/`, which are git-ignored. Never commit them.
-
-## Building from source
-
-This section is for development. To play, use the setup above.
-
-Requirements: LLVM clang with lld, Ninja and Python (a `.venv` in the repository), .NET 10 with Visual Studio 2022's
-linker (for the shader translator). Always run Python as `.venv/Scripts/python -I <script>`; `-I` keeps user
-site-packages from loading.
-
-First-time setup, once:
-
-```bash
-# 1. extract the ExeFS and the RomFS from your own dumps (about 37 GB)
-.venv/Scripts/python -I tools/romfs_dump.py --keys "$APPDATA/Ryujinx/system/prod.keys" --titlekeys "$APPDATA/Ryujinx/system/title.keys" --extract-all "gamefiles/<base>.nsp" "gamefiles/<update>.nsp" work/romfs
-# 2. generate C from the game's code, with its code patches (about 50 s)
-.venv/Scripts/python -I recomp/gen.py --exefs work/update/exefs --out work/gen --modules main,sdk --patches tools/data/patches-1.0.20.txt
-# 3. fetch Vulkan headers, VMA and SDL3; build the shader translator
-.venv/Scripts/python -I tools/fetch_deps.py
-.venv/Scripts/python -I tools/build_xlate.py
-```
-
-Build and run (incremental after the first build, which takes a few minutes):
-
-```bash
-.venv/Scripts/python -I tools/build.py
-work/build/mlb.exe
-```
-
-Details, including how the boot sequence was brought up: [docs/runtime-port.md](docs/runtime-port.md).
-
-## Where files live
-
-| What | Where |
+| Doc | What it covers |
 |---|---|
-| Executable and settings | `work/build/mlb.exe`, `work/build/mlb.cfg` |
-| Log (replaced at each start) | `work/build/logs/mlb.log` |
-| Saves and captures | `work/profile/` |
-| Extracted game data | `work/romfs/`, `work/update/exefs/` |
+| [docs/release.md](docs/release.md) | How the setup/launcher and releases work |
+| [docs/release-notes-0.1.1.md](docs/release-notes-0.1.1.md) | What changed in the latest release |
+| [docs/runtime-port.md](docs/runtime-port.md) | Porting notes: boot sequence, services, IPC |
+| [docs/graphics-plan.md](docs/graphics-plan.md) | NVN/Vulkan graphics stack notes |
+| [docs/frame-rate.md](docs/frame-rate.md) | Frame pacing and the frame-rate limit |
+| [AGENTS.md](AGENTS.md) | Contributor/agent guide: layout, build, diagnostics |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
 
-Attach `mlb.log` to bug reports. Lines starting with `[lm 0]` are the game's own log, `[host]` lines are ours. A crash
-prints `FATAL:` with host frames that can be symbolized with `llvm-symbolizer`.
+### Building from source
 
-## Debugging graphics
+Building requires the game files above and: LLVM clang + lld, Ninja, a `.venv` with Python, and .NET 10 with the Visual Studio 2022 linker (for the shader translator). See [AGENTS.md](AGENTS.md) for the exact commands (`tools/romfs_dump.py` → `recomp/gen.py` → `tools/fetch_deps.py` → `tools/build_xlate.py` → `tools/build.py`).
 
-- **F12** captures a frame (draw log, screenshot, every render target) at no cost until pressed.
-- Under RenderDoc (`tools/renderdoc.cmd`) F12 is RenderDoc's capture and ours moves to F9. Images and draws are named
-  with their Switch memory address, so a wrong picture can be traced to the draw that made it.
-- More: [AGENTS.md](AGENTS.md), [docs/graphics-plan.md](docs/graphics-plan.md).
+## Credits
 
-## Repository layout
+Curveball exists because of **[sam110411/fastball](https://github.com/sam110411/fastball)** — the original **Fastball** project by sam110411, with all of the game-facing reverse engineering, the setup/launcher and the packaging. Everything here is downstream of that work; if you are looking for the original release line, that is the repository to visit.
 
-| Path | What |
-|---|---|
-| `recomp/` | ARM64 to C generator |
-| `runtime/core/` | Generic host: CPU, memory, kernel and threads, SVCs, IPC, file system, audio, Win32 platform |
-| `runtime/mlb/` | MLB layer: boot, settings, services, input, log and crash reporter |
-| `runtime/gfx/` | NVN front end, Vulkan back end, presentation, window, in-game menu, RenderDoc support |
-| `tools/` | Build, extraction and analysis scripts |
-| `docs/` | Binary reconnaissance, runtime notes, graphics plan |
+Built on the Switch recompilation community:
 
-Changes to vendored upstream files are marked `fastball` in the source with a comment explaining the case that
-needed them.
+- **[TotK PC Recomp](https://github.com/valentderah/totk-pc-recomp)** (Valiantsin Dzerakh) — code generator, host runtime core, NVN/Vulkan graphics, audio, DLSS/FSR, in-game menu. The primary base.
+- **[Astral Chain PC Recomp](https://github.com/captainj-sparrow/astral-chain-pc-recomp)** — the `audout:u` service.
+- **[Super Odyssey PC Recomp](https://github.com/Simon3Sarkis/super-odyssey-pc-recomp)** and **[Savage Wind Recomp](https://github.com/Revivedx/SavageWindRecomp)** — structure, menu and performance overlay references.
+- **[LAS Recomp](https://github.com/peiikai/LASRecomp)** — original lineage of the Vulkan back end.
+- **[Ryujinx](https://github.com/Ryujinx/Ryujinx)** — shader translator and correctness oracle.
+- **[Atmosphère](https://github.com/Atmosphere-NX/Atmosphere)** — NCA layering reference (no code copied).
+- **[RenderDoc](https://github.com/baldurk/renderdoc)** — graphics debugging.
 
-## Credits and thanks
+Libraries: SDL3, Vulkan-Headers, Vulkan Memory Allocator, Dear ImGui, AMD FidelityFX FSR 1, NVIDIA NGX (DLSS, not redistributed), Roboto font. Versions, licences and per-file attribution are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-This repository is a standalone fork of **[sam110411/fastball](https://github.com/sam110411/fastball)** — the original
-**Fastball** project by its author (sam110411): the MLB The Show 26 port this work builds on, including all of the
-game-facing reverse engineering, the setup/launcher and the packaging. Everything here is downstream of that project;
-if you are looking for the original release line, that is the repository to visit.
-
-### Upstream and reference projects
-
-This port stands on the work of the Switch recompilation community. Its generator and runtime come from:
-
-- **[TotK PC Recomp](https://github.com/valentderah/totk-pc-recomp)** (Valiantsin Dzerakh), commit `ae30a61`: the
-  code generator, the host runtime core, the NVN and Vulkan graphics stack, audio renderer, DLSS/FSR and in-game menu.
-  This is the primary base.
-- **[Astral Chain PC Recomp](https://github.com/captainj-sparrow/astral-chain-pc-recomp)**: the `audout:u` service.
-- **[Super Odyssey PC Recomp](https://github.com/Simon3Sarkis/super-odyssey-pc-recomp)** and
-  **[Savage Wind Recomp](https://github.com/Revivedx/SavageWindRecomp)**: references for structure and the menu and
-  performance overlay.
-- **[LAS Recomp](https://github.com/peiikai/LASRecomp)** (Link's Awakening): the original lineage of the Vulkan
-  back end and of this kind of project.
-- **[Ryujinx](https://github.com/Ryujinx/Ryujinx)**: its shader translator, and a correctness oracle for the game's
-  behaviour.
-- **[Atmosphère](https://github.com/Atmosphere-NX/Atmosphere)**: read for how NCA storage is layered (no code copied).
-- **[RenderDoc](https://github.com/baldurk/renderdoc)**: the main graphics debugging tool.
-
-Libraries: SDL3, Vulkan-Headers, Vulkan Memory Allocator, Dear ImGui, AMD FidelityFX FSR 1, NVIDIA NGX (DLSS, not
-redistributed), Roboto font. Exact versions, licences and the files they went into are in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+**Maintained by [Manuel15160410](https://github.com/Manuel15160410).** Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-Third-party code keeps its own licence and attribution header; see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The code adapted from TotK Recomp is MIT-licensed
-(`runtime/core/LICENSE.totk-recomp`). No game content is distributed with this repository.
+Third-party code keeps its own licence and attribution header (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)); the code adapted from TotK Recomp is MIT-licensed (`runtime/core/LICENSE.totk-recomp`). No game content is distributed with this repository.
