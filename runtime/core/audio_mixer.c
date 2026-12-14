@@ -11,7 +11,7 @@
 // with TOTK_AUDIO_CHANNELS, output_channels) into a single-producer single-consumer ring. The SDL audio thread drains
 // that ring without taking any lock: an empty ring
 // plays silence and never blocks the render thread or the guest. TOTK_AUDIO=none (or TOTK_AUDIO_OFF) mixes without a
-// device; TOTK_AUDIO_PREFILL_MS (0..500, default 20, 60 on Linux) is the queued audio the output waits for after start or underrun.
+// device; TOTK_AUDIO_PREFILL_MS (0..500, default 60) is the queued audio the output waits for after start or underrun.
 // The device's clock paces the render thread, as the audio hardware paces the Switch's DSP (audio_mixer_pace_ns): a
 // frame is rendered when the ring holds less than the output target, max(prefill, two device periods), so the queue and
 // the delay from the game to the speakers stay there and the host and device clocks cannot drift apart. LASRecomp and
@@ -96,13 +96,11 @@ static void report_once(Mixer *m, unsigned bit, const char *msg, int value) {
 // ---- output: SDL3 audio stream fed from the ring
 // How much audio the output waits for before it starts, and again after an underrun: TOTK_AUDIO_PREFILL_MS rounded up
 // to whole 5 ms render blocks. Returns -1 for a value outside 0..500 ms.
-// The Linux default is higher: at 20 ms PipeWire's queue (max(prefill, two 1024-sample periods)) underran
-// thousands of times within minutes in busy scenes, and 60 ms removed the underruns.
-#ifdef __linux__
+// Default 60 ms everywhere: at 20 ms the queue (max(prefill, two device periods)) underran thousands of times within
+// minutes in busy scenes, and 60 ms removed the underruns on Linux. The Windows default stayed 20 and showed the same
+// symptom in MLB's busy scenes (matches, RTTS): the ring ran dry, the device played silence, and players had to drop
+// to a lighter scene (menus) to recover (fastball issue #37). 60 ms costs ~40 ms of latency and no content loss.
 #define PREFILL_DEFAULT_MS 60
-#else
-#define PREFILL_DEFAULT_MS 20
-#endif
 static int prefill_blocks_for(const char *e) {
     if (!e || !*e) return PREFILL_DEFAULT_MS / 5;
     char *end;
