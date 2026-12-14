@@ -32,7 +32,7 @@
 #define AUDOUT_CHANNELS 2
 #define AUDOUT_MAX_SESSIONS 8
 #define AUDOUT_MAX_BUFFERS 32                 // the SDK's own queue limit (AudioCore::BufferCount)
-#define AUDOUT_RING_FRAMES 32768              // stereo frames of output queued ahead, about 680 ms
+#define AUDOUT_RING_FRAMES 65536              // stereo frames of output queued ahead, about 1.36 s: long stalls (shader hitches, heavy scenes on slower CPUs) no longer drain the queue into audible dropouts (fastball issue #37)
 #define AUDOUT_MAX_FRAME 1024                 // frames converted per callback step
 #define AUDOUT_SAMPLE_FORMAT_PCM16 1u
 #define AUDOUT_STATE_STARTED 0u
@@ -217,8 +217,12 @@ static uint64_t out_push(const int16_t *pcm, uint64_t frames, int channels, floa
     out.level_count += 2 * n;
     queued += n;
     atomic_store_explicit(&out.queued, queued, memory_order_release);
-    if (n < frames && out.device_ok && plat_xadd64(&out.overruns, 1) == 0)
-        rt_log("audout: the output ring is full (%d frames queued): dropping frames of a buffer", AUDOUT_RING_FRAMES);
+    if (n < frames && out.device_ok) {
+        int64_t drops = plat_xadd64(&out.overruns, 1) + 1;
+        if (drops == 1 || drops % 512 == 0)
+            rt_log("audout: the output ring is full (%d frames queued): dropping frames of a buffer (overrun #%lld)",
+                   AUDOUT_RING_FRAMES, (long long)drops);
+    }
     if (!out.device_ok)   // no device: everything is already played, so the game recycles at its own pace
         atomic_store_explicit(&out.played, queued, memory_order_release);
     plat_mutex_unlock(&out.push);
