@@ -2,11 +2,11 @@
 
 ## Supported Versions
 
-Security fixes are provided only for the **latest release** of Curveball (`VERSION`, currently `0.1.0`), targeting offline play on Nintendo Switch game versions **1.0.20** (primary) and **1.0.15**.
+Security fixes are provided only for the **latest release** of Curveball (`VERSION`, currently `0.1.1`), targeting offline play on Nintendo Switch game versions **1.0.20** (primary) and **1.0.15**.
 
 | Target | Supported |
 |---|---|
-| Latest Curveball release (`0.1.0`) | Yes |
+| Latest Curveball release (`0.1.1`) | Yes |
 | Older Curveball releases | No (update to the latest release) |
 | Switch game versions `1.0.20` and `1.0.15` (offline only) | Yes |
 | Other Switch game versions | No |
