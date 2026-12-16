@@ -139,3 +139,62 @@ and Vulkan into a folder in the WSL home; `LD_LIBRARY_PATH` and `PATH` point the
 
 Next (phase 2): a run on a real Linux PC or a Steam Deck (SteamOS 3.8+), to check the overlay above, frame rate,
 memory, and the controller under Steam Input.
+
+## Curveball 0.1.2: phase 4 on the `linux` branch (2026-12-16)
+
+The setup and the second download, on top of the runtime port (cherry-picked from upstream Fastball's
+`linux` branch, rebased on 0.2.1+). Nothing here is published: 0.1.2 stays a pre-release.
+
+New in this branch, beyond the runtime:
+
+- `tools/swcrypto.py`: the AES primitive on OpenSSL's EVP (libcrypto through ctypes) instead of bcrypt.dll —
+  the NSP extraction steps (nxextract, ncastorage) import it at startup, so without this the setup could not
+  extract anything on Linux. The Windows path (CNG) is unchanged; both are checked against the FIPS vectors
+  (the CI's ubuntu job runs the check).
+- `tools/build.py`: `--make-runtime-lib` / `--runtime-lib` work on Linux (ar instead of llvm-ar.exe, no .rc
+  resource; a prebuilt library links whole, like the mingw path). SDL3 links by explicit path when
+  `--deps/lib/libSDL3.so.0` exists — the release bundles it (Ubuntu 24.04 and SteamOS have no SDL3 package),
+  like SDL3.dll does on Windows; otherwise `-lSDL3` finds the system's.
+- The installer (`installer/`) has its Linux side: XDG key/emulator folders, `/proc/cpuinfo` AVX2,
+  `libvulkan.so.1`, kernel 6.7+ and glibc checks with install hints, `mlb` and the `Curveball` script in place
+  of `mlb.exe`/`Curveball.exe`, no upscalers (DLSS/FSR are Windows-only), no packages step, no .desktop
+  shortcuts yet, `xdg-open`, process-group kills, and an updater that takes only `Curveball-<version>-linux.zip`
+  and chmod +x after unpacking (zipfile does not restore the executable bit).
+- `installer/launcher/curveball`: the launcher script (the Curveball.exe twin; the setup's logic lives in
+  installer/gui.py, reached through the same runpy trick).
+- `tools/make_release_linux.py`: builds `work/release/Curveball-<version>-linux.zip` from a clean export of
+  HEAD, like the Windows script minus what Windows needs (no python/, no llvm/ — the system's clang, lld, ninja
+  and python3 are used). It needs, built beforehand: `work/deps` (fetch_deps.py, headers only) **plus
+  `work/deps/lib/libSDL3.so.0`** (build SDL 3.4.18 from source; the release bundles it), `work/xlate`
+  (build_xlate.py, now with a linux-x64 target) and `work/gen` (layout.h, for the runtime library).
+- `tools/build_xlate.py` publishes `linux-x64` when run on Linux (no vswhere; NativeAOT links with the clang
+  on PATH). Note: the shader cache identity hashes this script, so this change makes every player's shader
+  cache rebuild once — held back until this release needed it (see "Building on Linux" above).
+- CI (`.github/workflows/pr.yml`): a `checks-linux` job (ubuntu-latest) runs the content check, py_compile and
+  the AES vectors, so the Linux side of the tools is checked on every PR.
+
+clang-18 compatibility (Ubuntu 24.04's default; the dev machine has clang 23):
+
+- `runtime/core/sha256.c`: SHA-NI detection through CPUID (leaf 7, EBX bit 29; `<intrin.h>` under the MSVC
+  driver, `<cpuid.h>` elsewhere) instead of `__builtin_cpu_supports("sha")`, which only exists in newer clang.
+- `runtime/gfx/ui/menu.cpp`: the Roboto font comes from a header tools/build.py generates (work/gen/
+  roboto_ttf.h, like prompt_icons.h) instead of `#embed`, which needs clang 19+.
+- PGO: `tools/data/runtime.profdata` was trained on the Windows build by a newer clang, and clang 18 stops on
+  its format ("unsupported instrumentation profile format version"). Linux builds run `--pgo off` (the
+  installer's Build step and make_release_linux.py pass it); retraining the profile on Linux (tools/pgo.py) is
+  a later optimization, once phase 2 can measure on real hardware.
+
+Verified on WSL2 Ubuntu 24.04 (kernel 6.18, clang 18, SDL3 3.4.18 built from source, Mesa/lavapipe):
+
+- the whole game (runtime + the 1.0.20 generated code) builds and links: `work/build-linux/mlb`, an ELF x86-64
+  PIE, `--help` runs and lists every setting;
+- `libmlbrt.a` builds with `--make-runtime-lib --pgo off`;
+- the installer's CLI runs (dev layout): `--help`, and a run without game files stops at the missing files;
+- the Windows build (MSVC) is unchanged: it compiles, links and `--help` prints as before.
+
+Not verified here: a real boot (this machine has no RomFS or keys; phase 2 on a Linux PC or a Deck is the
+first real run), the GUI window (no display in the test; `xvfb-run` covers it in the release smoke), and the
+release zip end to end (make_release_linux.py's own checks cover it once work/xlate is built).
+
+Still open (docs/linux.md's phase 3/4 follow-ups): a Deck profile and measurements, the offline packages
+server on Linux, .desktop shortcuts, RecompLauncher's Linux side, and publishing both assets together.
