@@ -1,0 +1,25 @@
+#!/bin/sh
+# Curveball, the Linux launcher: the one program a player runs (docs/release.md, "Portable and one
+# executable"). Starts the window and the setup (installer/gui.py, on the setup folder's Python) with this
+# script's folder as the working directory and its arguments passed on: --menu opens the window even when
+# the game is ready, --update <folder> rebuilds an install, every other argument goes to the game (mlb).
+# The Windows twin is installer/launcher/launcher.c (Curveball.exe), which does the same through
+# python\pythonw.exe.
+#
+# curveball: the Linux release runs on the system Python and toolchain (no python/ or llvm/ folders,
+# docs/linux.md phase 4); installer/steps.py's Check step says plainly when it misses numpy or lz4. A .venv
+# beside this script is used when one exists (nothing ships one in v1), so the line stays ready for it.
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
+cd "$dir" || exit 1
+
+PY="$dir/.venv/bin/python"
+[ -x "$PY" ] || PY=python3
+if ! command -v "$PY" >/dev/null 2>&1; then
+    echo "Curveball: python3 is missing. Install Python 3 (python3, and python3-tk for the window)." >&2
+    exit 1
+fi
+
+# -I keeps the environment out; the working folder is handed to the code through sys.path (the same trick
+# installer/gui.py's RUN_CLI uses for the setup child), because -I also keeps the working folder out of
+# sys.path. Everything after the folder goes to installer.gui, as Curveball.exe passes its arguments on.
+exec "$PY" -I -X utf8 -c 'import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); sys.argv[0] = "installer"; runpy.run_module("installer.gui", run_name="__main__", alter_sys=True)' "$dir" "$@"

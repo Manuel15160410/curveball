@@ -10,7 +10,10 @@ import os
 import re
 import shutil
 import struct
+import sys
 from pathlib import Path
+
+LINUX = sys.platform.startswith('linux')   # curveball: the Linux side of the checks below (docs/linux.md)
 
 TITLE_BASE = 0x0100AA7024094000      # MLB The Show 26, the base game
 TITLE_UPDATE = TITLE_BASE + 0x800    # its update
@@ -23,6 +26,14 @@ EMULATORS = ('Ryujinx', 'yuzu', 'suyu', 'sudachi', 'citron', 'eden', 'torzu')
 
 
 def keys_candidates():
+    # curveball: Linux keeps the emulators' data under XDG, not %APPDATA%: Ryujinx in ~/.config/Ryujinx,
+    # yuzu and the forks in ~/.local/share/<name> or ~/.config/<name>
+    if LINUX:
+        home = Path.home()
+        out = [home / '.config' / 'Ryujinx' / 'system' / 'prod.keys', home / '.switch' / 'prod.keys']
+        out += [d / e / 'keys' / 'prod.keys'
+                for e in EMULATORS[1:] for d in (home / '.local' / 'share', home / '.config')]
+        return out
     out = [APPDATA / 'Ryujinx' / 'system' / 'prod.keys', Path.home() / '.switch' / 'prod.keys']
     out += [APPDATA / e / 'keys' / 'prod.keys' for e in EMULATORS[1:]]
     return out
@@ -104,17 +115,21 @@ def classify(title, version):
 def game_dirs(extra=()):
     """Folders where game files usually are: the ones given, the emulators' game lists, Downloads, Desktop."""
     dirs = [Path(d) for d in extra]
-    try:
-        cfg = json.loads((APPDATA / 'Ryujinx' / 'Config.json').read_text(encoding='utf-8'))
-        dirs += [Path(d) for d in cfg.get('game_dirs', []) if isinstance(d, str)]
-    except (OSError, ValueError):
-        pass
-    for e in EMULATORS[1:]:
+    # curveball: on Linux the emulators' configs live under the XDG bases (~/.local/share, ~/.config),
+    # keeping the same <emulator>/config/qt-config.ini layout Windows uses under %APPDATA%
+    bases = [APPDATA] if not LINUX else [Path.home() / '.local' / 'share', Path.home() / '.config']
+    for base in bases:
         try:
-            text = (APPDATA / e / 'config' / 'qt-config.ini').read_text(encoding='utf-8', errors='replace')
-            dirs += [Path(m.strip()) for m in re.findall(r'^Paths\\gamedirs\\\d+\\path=(.+)$', text, re.M)]
-        except OSError:
+            cfg = json.loads((base / 'Ryujinx' / 'Config.json').read_text(encoding='utf-8'))
+            dirs += [Path(d) for d in cfg.get('game_dirs', []) if isinstance(d, str)]
+        except (OSError, ValueError):
             pass
+        for e in EMULATORS[1:]:
+            try:
+                text = (base / e / 'config' / 'qt-config.ini').read_text(encoding='utf-8', errors='replace')
+                dirs += [Path(m.strip()) for m in re.findall(r'^Paths\\gamedirs\\\d+\\path=(.+)$', text, re.M)]
+            except OSError:
+                pass
     home = Path.home()
     dirs += [home / 'Downloads', home / 'Desktop', home / 'Documents', home / 'Games']
     seen, out = set(), []
@@ -165,19 +180,23 @@ def find_game_files(extra_dirs=(), depth=2):
 
 def ryujinx_save():
     """True when Ryujinx has a save of this game (mlb.exe --import-save finds and copies it)."""
-    save_root = APPDATA / 'Ryujinx' / 'bis' / 'user' / 'save'
+    # curveball: Linux keeps Ryujinx's data under ~/.config/Ryujinx (XDG), not %APPDATA%
+    base = Path.home() / '.config' / 'Ryujinx' if LINUX else APPDATA / 'Ryujinx'
+    save_root = base / 'bis' / 'user' / 'save'
     if not save_root.is_dir():
         return False
     # imkvdb.arc maps (title, user) to a save folder number; the title id appears in it little-endian
     try:
-        data = (APPDATA / 'Ryujinx' / 'bis' / 'system' / 'save' / '8000000000000000' / '0' / 'imkvdb.arc').read_bytes()
+        data = (base / 'bis' / 'system' / 'save' / '8000000000000000' / '0' / 'imkvdb.arc').read_bytes()
     except OSError:
         return False
     return struct.pack('<Q', TITLE_BASE) in data
 
 
 def gpus():
-    """The display adapters' names from the registry (DriverDesc of the display class)."""
+    """The display adapters' names from the registry (DriverDesc of the display class). Empty on Linux:
+    curveball: there DLSS and FSR do not run (docs/linux.md), so the setup never needs the card there
+    (installer/steps.py skips the upscaler download on Linux)."""
     names = []
     try:
         import winreg
@@ -212,6 +231,12 @@ def fsr_gpu(names=None):
 
 def avx2():
     """The CPU runs x86-64-v3 code (AVX2): the level the game is compiled for."""
+    # curveball: Linux has no IsProcessorFeaturePresent; /proc/cpuinfo lists the CPU's flags instead
+    if LINUX:
+        try:
+            return 'avx2' in Path('/proc/cpuinfo').read_text(encoding='utf-8', errors='replace').lower()
+        except OSError:
+            return True   # unreadable: assume it runs, like the Windows fallback below
     try:
         return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))   # PF_AVX2_INSTRUCTIONS_AVAILABLE
     except (AttributeError, OSError):
@@ -219,8 +244,49 @@ def avx2():
 
 
 def vulkan():
+    # curveball: Linux links libvulkan.so.1 (the loader the driver installs), not System32's vulkan-1.dll
+    if LINUX:
+        try:
+            from ctypes.util import find_library
+            if find_library('vulkan'):
+                return True
+        except Exception:   # noqa: BLE001 (find_library can fail in odd setups; the paths below still check)
+            pass
+        return any(p.exists() for p in (
+            Path('/usr/lib/x86_64-linux-gnu/libvulkan.so.1'),
+            Path('/usr/lib64/libvulkan.so.1'),
+            Path('/usr/lib/libvulkan.so.1'),
+            Path('/lib/x86_64-linux-gnu/libvulkan.so.1'),
+            Path('/usr/lib32/libvulkan.so.1'),
+        ))
     system = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32'
     return (system / 'vulkan-1.dll').is_file()
+
+
+def kernel_version():
+    """The running kernel as (major, minor), or None when it cannot be read (curveball: Linux). The write
+    watch (userfaultfd PAGEMAP_SCAN) the port needs to play came in 6.7 (docs/linux.md)."""
+    if not LINUX:
+        return None
+    try:
+        m = re.match(r'(\d+)\.(\d+)', os.uname().release)
+    except (AttributeError, OSError):
+        return None
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def glibc_version():
+    """The running glibc's version string ('2.35'), or None (curveball: Linux; the prebuilt runtime library
+    needs 2.35+, docs/linux.md)."""
+    if not LINUX:
+        return None
+    try:
+        lib = ctypes.CDLL('libc.so.6')
+        lib.gnu_get_libc_version.restype = ctypes.c_char_p
+        v = lib.gnu_get_libc_version()
+        return v.decode('ascii', 'replace') if v else None
+    except (OSError, AttributeError):
+        return None
 
 
 def free_bytes(path):
@@ -236,6 +302,32 @@ def free_bytes(path):
 
 def default_dest():
     """The suggested install folder: Games\\MLB The Show 26 on the fixed disk with the most free space."""
+    # curveball: Linux has no drive letters; walk /proc/mounts and suggest the roomiest real filesystem's
+    # Games folder. / is no place to install (writing there needs root); the home folder takes its place,
+    # and ~/Games when nothing qualifies.
+    if LINUX:
+        best, best_free = None, -1
+        try:
+            lines = Path('/proc/mounts').read_text(encoding='utf-8', errors='replace').splitlines()
+        except OSError:
+            lines = []
+        seen = set()
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 3:
+                continue
+            mnt, fstype = parts[1], parts[2]
+            if fstype in ('proc', 'sysfs', 'tmpfs', 'devtmpfs', 'devpts', 'cgroup', 'cgroup2', 'pstore',
+                          'debugfs', 'tracefs', 'ramfs', 'securityfs', 'binfmt_misc', 'overlay', 'squashfs'):
+                continue
+            if not mnt.startswith('/') or mnt in seen:
+                continue
+            seen.add(mnt)
+            free = free_bytes(Path(mnt))
+            if free > best_free:
+                best, best_free = Path(mnt), free
+        home = Path.home()
+        return ((best if best is not None and str(best) != '/' else home) / 'Games' / 'MLB The Show 26')
     best, best_free = None, -1
     for letter in 'CDEFGHIJKLMNOPQRSTUVWXYZ':
         root = Path(f'{letter}:\\')

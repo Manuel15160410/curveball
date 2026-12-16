@@ -16,19 +16,36 @@ Release (docs/release.md, "Release layout"), root = the unpacked folder:
     MLBTS/                the default install folder (portable: everything stays in the folder the player unpacked;
                           RecompLauncher installs there too, recomplauncher.json)
 
+A Linux release (docs/linux.md, phase 4) has no python/ or llvm/ (the system's Python and clang/lld are used)
+and adds runtime/deps/lib/libSDL3.so.0, which the build step copies beside mlb ($ORIGIN rpath); its launcher
+is the Curveball script, and the game it builds is mlb.
+
 Dev mode, root = a repository checkout (no python/python.exe): the venv's Python, work/toolchain/llvm-mingw-*,
 work/rtlib/libmlbrt.a (tools/build.py --toolchain ... --make-runtime-lib --out work/rtlib), work/deps, the venv's ninja,
 work/xlate and work/install-temp, work/launcher.json and work/logs. Its version is VERSION plus -dev.
 """
 import os
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+# curveball: the Linux release runs on the system Python and toolchain (docs/linux.md, phase 4): it has no
+# python/ or llvm/ folders, the game it builds is mlb (not mlb.exe) and its launcher is the Curveball script
+LINUX = sys.platform.startswith('linux')
+GAME_EXE = 'mlb' if LINUX else 'mlb.exe'
+LAUNCHER = 'Curveball' if LINUX else 'Curveball.exe'
+
 # What a release folder holds (tools/make_release.py); an update replaces these and nothing else. UPDATE_DIR: where
 # the launcher unpacks a new release before it swaps it in (update.py).
-RELEASE_ENTRIES = ('Curveball.exe', 'python', 'llvm', 'runtime', 'bin', 'recomp', 'tools', 'installer', 'licenses',
-                   'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.txt', 'VERSION', 'recomplauncher.json')
+# curveball: a Linux release has no bundled python/ or llvm/ (the system's are used); recomplauncher.json stays
+# out of it: RecompLauncher's Linux side is not verified yet (docs/linux.md's follow-up)
+if LINUX:
+    RELEASE_ENTRIES = ('Curveball', 'runtime', 'bin', 'recomp', 'tools', 'installer', 'licenses',
+                       'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.txt', 'VERSION')
+else:
+    RELEASE_ENTRIES = ('Curveball.exe', 'python', 'llvm', 'runtime', 'bin', 'recomp', 'tools', 'installer', 'licenses',
+                       'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.txt', 'VERSION', 'recomplauncher.json')
 UPDATE_DIR = '.update'
 # What older releases held and an in-place update should remove if found (update.apply), and the window removes from a
 # folder an older updater unpacked (gui.py): the MLBTS-Setup.exe launcher of setups up to 0.1.5.
@@ -85,6 +102,20 @@ class Layout:
 
     def missing(self):
         """Paths the steps need that do not exist."""
+        if LINUX:
+            # curveball: the Linux setup compiles with the system clang, lld, ninja and python3: check those
+            # instead of the bundled toolchain folders (a Linux release has no llvm/, python/ or the Windows
+            # import libraries), its own libSDL3.so.0 instead of SDL3.dll, and no packages/ (the option is
+            # out on Linux, installer/steps.py). Check.run gives the tools' concrete install hints first.
+            tools = ['clang', 'lld', 'ninja']
+            have = [shutil.which(t) for t in tools]
+            need = [Path(w) for w in have if w]
+            need += [self.python, self.tools / 'build.py', self.tools / 'romfs_dump.py', self.tools / 'nxextract.py',
+                     self.tools / 'equipment' / 'equipment.py', self.recomp / 'gen.py',
+                     self.runtime_lib, self.xlate, self.deps / 'lib' / 'libSDL3.so.0']
+            need += [self.expected(v) for v in GAME_VERSIONS] + [self.patches(v) for v in GAME_VERSIONS]
+            out = [str(p) for p in need if not p.exists()]
+            return out + [f'{t} (not on PATH)' for t, w in zip(tools, have) if not w]
         need = [self.python, self.tools / 'build.py', self.tools / 'romfs_dump.py', self.tools / 'nxextract.py',
                 self.tools / 'equipment' / 'equipment.py', self.tools / 'packages' / 'server.py',
                 self.recomp / 'gen.py', self.llvm / 'bin' / 'clang.exe', self.deps / 'lib' / 'vulkan-1.lib',
@@ -95,8 +126,17 @@ class Layout:
 
 def release_layout(root):
     version = root / 'VERSION'
-    return Layout(root=root, dev=False,
-                  release=version.read_text(encoding='utf-8').strip() if version.is_file() else 'unknown',
+    release = version.read_text(encoding='utf-8').strip() if version.is_file() else 'unknown'
+    if LINUX:
+        # curveball: the tools run on the Python that started the setup (the Curveball script's python3: a
+        # Linux release ships no interpreter of its own, docs/linux.md phase 4). llvm is unused there:
+        # tools/build.py finds the system clang and lld on PATH.
+        return Layout(root=root, dev=False, release=release,
+                      python=Path(sys.executable), tools=root / 'tools', recomp=root / 'recomp', llvm=Path(''),
+                      deps=root / 'runtime' / 'deps', runtime_lib=root / 'runtime' / 'libmlbrt.a',
+                      ninja=Path(shutil.which('ninja') or 'ninja'),
+                      xlate=root / 'bin' / 'totk_xlate', temp=root / 'temp', state=root / 'launcher.json')
+    return Layout(root=root, dev=False, release=release,
                   python=root / 'python' / 'python.exe', tools=root / 'tools', recomp=root / 'recomp',
                   llvm=root / 'llvm', deps=root / 'runtime' / 'deps', runtime_lib=root / 'runtime' / 'libmlbrt.a',
                   ninja=root / 'bin' / 'ninja.exe', xlate=root / 'bin' / 'totk_xlate.exe', temp=root / 'temp',
@@ -104,6 +144,17 @@ def release_layout(root):
 
 
 def dev_layout(root):
+    if LINUX:
+        # curveball: a Linux checkout builds with the system clang/lld/ninja (tools/build.py finds them on
+        # PATH) and the runtime library in work/rtlib; no .venv/Scripts, no llvm-mingw
+        venv = root / '.venv' / 'bin'
+        return Layout(root=root, dev=True, release=(root / 'VERSION').read_text(encoding='utf-8').strip() + '-dev',
+                      python=venv / 'python' if (venv / 'python').is_file() else Path(sys.executable),
+                      tools=root / 'tools', recomp=root / 'recomp', llvm=Path(''),
+                      deps=root / 'work' / 'deps', runtime_lib=root / 'work' / 'rtlib' / 'libmlbrt.a',
+                      ninja=Path(shutil.which('ninja') or 'ninja'),
+                      xlate=root / 'work' / 'xlate' / 'totk_xlate',
+                      temp=root / 'work' / 'install-temp', state=root / 'work' / 'launcher.json')
     venv = root / '.venv' / 'Scripts'
     trees = sorted((root / 'work' / 'toolchain').glob('llvm-mingw-*-ucrt-x86_64'))
     return Layout(root=root, dev=True, release=(root / 'VERSION').read_text(encoding='utf-8').strip() + '-dev',
@@ -118,6 +169,11 @@ def dev_layout(root):
 def find(root=None):
     """The layout of root (default: the folder above this package)."""
     root = Path(root or Path(__file__).resolve().parent.parent).resolve()
+    if LINUX:
+        # curveball: a Linux release is marked by the Curveball launcher script beside VERSION (no
+        # python/python.exe there); a repository checkout has VERSION but no Curveball script at its root
+        return (release_layout(root) if (root / 'Curveball').is_file() and (root / 'VERSION').is_file()
+                else dev_layout(root))
     return release_layout(root) if (root / 'python' / 'python.exe').is_file() else dev_layout(root)
 
 

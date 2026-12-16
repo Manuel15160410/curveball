@@ -2,7 +2,7 @@
 
 The launcher asks GitHub's API for the latest release of the project (one small request, no data about the player sent;
 nothing is checked in --selftest). When its version is newer than this setup's, the launcher offers the update:
-download() fetches Curveball-<version>-windows.zip, checks it against the SHA-256 GitHub lists for the file, and
+download() fetches Curveball-<version>-<platform>.zip, checks it against the SHA-256 GitHub lists for the file, and
 unpacks it into <setup folder>/.update/Curveball-<version>/. start_apply() then starts that release's own Python on
 apply() and the launcher quits: apply() waits for it to end, moves the new release's files over the old ones (the old
 ones go to .update/old-<time>/, and come back if anything fails), and starts the new Curveball.exe with --update
@@ -11,7 +11,8 @@ apply() moves only what a release holds (layout.RELEASE_ENTRIES). The next windo
 
 So the port stays in one folder (portable) and the update happens inside it.
 
-Releases are named Curveball-<version>-windows.zip (the launcher Curveball.exe). This updater takes that name only.
+Releases are named Curveball-<version>-<platform>.zip (Windows: the launcher Curveball.exe; Linux: the launcher
+Curveball script, docs/linux.md). Each updater takes only its own platform's name.
 
     python -m installer.update --apply NEW --root ROOT [--wait PID] [--dest DIR]
 """
@@ -35,9 +36,13 @@ from . import layout as layouts
 
 REPO = 'Manuel15160410/curveball'
 API = f'https://api.github.com/repos/{REPO}/releases/latest'
-ASSET = re.compile(r'^Curveball-(\d+(?:\.\d+)*)-windows\.zip$')
+# curveball: each updater takes only its own platform's asset: a Windows setup must never unpack a Linux
+# release over itself (and the other way round), so the name is built from the platform it runs on
+LINUX = sys.platform.startswith('linux')
+SUFFIX = 'linux' if LINUX else 'windows'
+ASSET = re.compile(rf'^Curveball-(\d+(?:\.\d+)*)-{SUFFIX}\.zip$')
 HEADERS = {'User-Agent': 'Curveball', 'Accept': 'application/vnd.github+json'}
-LAUNCHERS = ('Curveball.exe',)
+LAUNCHERS = ('Curveball',) if LINUX else ('Curveball.exe',)
 
 
 class Cancelled(Exception):
@@ -75,7 +80,13 @@ def latest(timeout=10):
 def ready(folder, version):
     """folder holds an unpacked setup of that version (its VERSION is '<version>+<commit>')."""
     try:
-        return any((folder / x).is_file() for x in LAUNCHERS) and (folder / 'python' / 'pythonw.exe').is_file() and \
+        if LINUX:
+            # curveball: a Linux release has no bundled python/ (the launcher script and VERSION mark it)
+            if not (folder / 'Curveball').is_file():
+                return False
+        elif not (folder / 'python' / 'pythonw.exe').is_file():
+            return False
+        return any((folder / x).is_file() for x in LAUNCHERS) and \
             version_key((folder / 'VERSION').read_text(encoding='utf-8')) == version_key(version)
     except OSError:
         return False
@@ -89,7 +100,7 @@ def download(info, setup_root, progress=None, cancel=None):
     if ready(folder, info['version']):
         return folder
     parent.mkdir(parents=True, exist_ok=True)
-    zpath = parent / f'Curveball-{info["version"]}-windows.zip'
+    zpath = parent / f'Curveball-{info["version"]}-{SUFFIX}.zip'
     part = zpath.with_name(zpath.name + '.part')
     h = hashlib.sha256()
     req = urllib.request.Request(info['url'], headers={'User-Agent': HEADERS['User-Agent']})
@@ -138,6 +149,12 @@ def download(info, setup_root, progress=None, cancel=None):
             raise ValueError('the download is not a setup of that version')
         shutil.rmtree(folder, ignore_errors=True)
         src.replace(folder)
+        if LINUX:
+            # curveball: zipfile does not restore the executable bit; the launcher and the translator need it
+            for name in ('Curveball', 'bin/totk_xlate'):
+                p = folder / name
+                if p.is_file():
+                    p.chmod(p.stat().st_mode | 0o111)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     zpath.unlink(missing_ok=True)
@@ -153,6 +170,18 @@ DETACHED = 0x00000008       # DETACHED_PROCESS
 def start_apply(new, root, dest=None):
     """Starts apply() in the new release's own Python (its code does the swap), waiting for this process to end. The
     caller quits at once: until it has, its Python and the files it holds cannot be replaced."""
+    if LINUX:
+        # curveball: no bundled pythonw.exe; the running Python runs the new release's apply() code (on Linux
+        # replacing the old folder's files under a running process is safe: open inodes stay alive). -I keeps
+        # the working folder off sys.path, so the runpy dance (installer/gui.py's RUN_CLI) puts it there first
+        cmd = [sys.executable, '-I', '-X', 'utf8', '-c',
+               'import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); sys.argv[0] = "installer"; '
+               'runpy.run_module("installer.update", run_name="__main__", alter_sys=True)',
+               str(new), '--apply', str(new), '--root', str(root), '--wait', str(os.getpid())]
+        if dest:
+            cmd += ['--dest', str(dest)]
+        subprocess.Popen(cmd, cwd=str(new), start_new_session=True, close_fds=True)
+        return
     cmd = [str(Path(new) / 'python' / 'pythonw.exe'), '-I', '-m', 'installer.update', '--apply', str(new),
            '--root', str(root), '--wait', str(os.getpid())]
     if dest:
@@ -161,7 +190,17 @@ def start_apply(new, root, dest=None):
 
 
 def wait_for(pid, timeout_ms=60000):
-    if os.name != 'nt' or not pid:
+    if not pid:
+        return
+    if LINUX:
+        # curveball: no WaitForSingleObject here; poll /proc until the old setup's process is gone
+        deadline = time.monotonic() + timeout_ms / 1000
+        while time.monotonic() < deadline:
+            if not Path(f'/proc/{pid}').exists():
+                return
+            time.sleep(0.1)
+        return
+    if os.name != 'nt':
         return
     k = ctypes.windll.kernel32
     h = k.OpenProcess(0x00100000, False, int(pid))   # SYNCHRONIZE
@@ -196,7 +235,8 @@ def apply(new, root, log=print):
             if had:
                 retry(lambda: dst.replace(trash / name))
             done.append((name, had))
-            if name == 'python':   # this process runs from new/python: a copy, not a move
+            # this process runs from new/python: a copy, not a move (curveball: a Linux release ships no python/)
+            if name == 'python' and not LINUX:
                 shutil.copytree(src, dst)
             else:
                 retry(lambda: src.replace(dst))

@@ -37,6 +37,9 @@ JobObjectExtendedLimitInformation = 9
 
 
 def _arm_lifeline():
+    # curveball: Linux has no job objects; installer/gui.py runs the setup in its own process group and kills
+    # the group when the window closes, and SIGTERM below still stops a polite one. An abrupt launcher death
+    # can still leave the tools running (nothing to clean up automatically there)
     global _job
     if os.name != 'nt' or _job:
         return
@@ -132,6 +135,12 @@ def main(argv=None):
     dest = args.dest.resolve()
     log = layout.logs / time.strftime('setup-%Y%m%d-%H%M%S.log')   # release: logs/ of the setup folder
     rep = Reporter(out=out, log_path=log)
+    # curveball: these options have no Linux equivalent yet (docs/linux.md); warn instead of failing, or of
+    # doing nothing with them without a word
+    if layouts.LINUX:
+        for flag, what in ((args.dlss, 'DLSS'), (args.fsr, 'FSR'), (args.packages, 'packages')):
+            if flag:
+                rep.warning(f'{what}: not available on Linux yet; the flag is ignored')
     t0 = time.monotonic()
     ctx = Context(layout, dest, rep, args)
     steps = [s for s in all_steps() if s.applies(ctx)]
