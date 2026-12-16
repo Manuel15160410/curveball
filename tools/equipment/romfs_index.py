@@ -13,7 +13,10 @@ def sync(game, rels):
         return 0
     romfs = game / 'game' / 'romfs'
     want = {'/' + r.upper(): (romfs / r).stat().st_size for r in rels if (romfs / r).exists()}
-    lines = tsv.read_text(encoding='utf-8', newline='').split('\n')
+    # Path.read_text() takes newline= only from 3.13 (Ubuntu 24.04 ships 3.12); Path.open() always has it, and this
+    # is the same read: no newline translation, so a \r\n index keeps its lines and the rstrip('\r') below strips
+    with tsv.open('r', encoding='utf-8', newline='') as f:
+        lines = f.read().split('\n')
     changed = 0
     for i, line in enumerate(lines):
         p = line.split('\t')
