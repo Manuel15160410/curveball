@@ -47,13 +47,9 @@ int fs_save_busy(void);                                          // core/fs_host
 #include "sysinfo.h"
 }
 
-// Roboto Medium (Apache-2.0, ui/fonts/LICENSE-Roboto.txt) with Latin glyphs.
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wc23-extensions"   // #embed in C++
-static const unsigned char roboto_ttf[] = {
-#embed "fonts/Roboto-Medium.ttf"
-};
-#pragma clang diagnostic pop
+// Roboto Medium (Apache-2.0, ui/fonts/LICENSE-Roboto.txt) with Latin glyphs. tools/build.py writes this header
+// (work/gen/roboto_ttf.h) from the .ttf: the #embed it used to carry needs clang 19+, and Ubuntu 24.04 ships 18.
+#include "roboto_ttf.h"
 
 // ---- open state, any thread
 static std::atomic<int> g_open;     // the menu is open
