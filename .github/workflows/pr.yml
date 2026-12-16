@@ -45,6 +45,39 @@ jobs:
           }
           "xlate=$xlate" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
+  checks-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Repo hygiene
+        run: python -I tools/check_content.py --all
+
+      - name: Python syntax
+        run: |
+          python -I -c "import glob, py_compile; files = sorted(glob.glob('recomp/*.py') + glob.glob('tools/*.py') + glob.glob('tools/equipment/**/*.py', recursive=True) + glob.glob('tools/packages/**/*.py', recursive=True) + glob.glob('installer/*.py')); [py_compile.compile(f, doraise=True) for f in files]; print(f'py_compile OK: {len(files)} files')"
+
+      - name: AES primitive (the Linux OpenSSL backend of tools/swcrypto.py)
+        run: |
+          python -I - <<'EOF'
+          import sys
+          sys.path.insert(0, 'tools')
+          import swcrypto
+          key = bytes(range(16))                      # NIST SP 800-38A F.1.1 AES-128-ECB vector
+          pt = bytes.fromhex('00112233445566778899aabbccddeeff')
+          ct = swcrypto.AesEcb(key).encrypt(pt)
+          assert ct.hex() == '69c4e0d86a7b0430d8cdb78070b4c55a', ct.hex()
+          assert swcrypto.AesEcb(key).decrypt(ct) == pt
+          data = bytes(range(256)) * 3                # CTR round-trip (NCA sections)
+          enc = swcrypto.aes_ctr(key, bytes(8), 0, data)
+          assert swcrypto.aes_ctr(key, bytes(8), 0, enc) == data
+          print('swcrypto OK')
+          EOF
+
   xlate:
     needs: checks
     if: github.event_name == 'workflow_dispatch' || needs.checks.outputs.xlate == 'true'
