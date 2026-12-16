@@ -108,8 +108,10 @@ else:
             outl = ctypes.c_int()
             if not upd(ctx, out, ctypes.byref(outl), data, n):
                 raise OSError("AES EVP update failed")
+            # Padding is off and the input is whole blocks, so Final writes nothing; a scratch buffer keeps the
+            # c_char_p argument type (a cast c_void_p there is a ctypes.ArgumentError).
             finl = ctypes.c_int()
-            if not fin(ctx, ctypes.cast(ctypes.addressof(out) + outl.value, ctypes.c_void_p), ctypes.byref(finl)):
+            if not fin(ctx, ctypes.create_string_buffer(64), ctypes.byref(finl)):
                 raise OSError("AES EVP final failed")
             return out.raw[:n]
 
