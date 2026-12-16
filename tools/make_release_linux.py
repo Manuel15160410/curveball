@@ -221,7 +221,11 @@ def smoke(out):
     """The player's python3 (no bundled one on Linux) must run the setup: imports, --help, the window's selftest
     under xvfb when there is one, and a run without game files stopping at the missing files."""
     py = sys.executable
-    r = subprocess.run([py, '-c', 'import numpy, lz4.block, installer.steps, nxextract, ncastorage; '
+    # No -I on the module runs below: from 3.11 it also implies -P, and a Linux release ships no ._pth that
+    # would put the folder on sys.path (the Windows release's python/ has one). The script runs add their own
+    # folder, and the imports here take the two the release holds (tools/, the folder itself).
+    r = subprocess.run([py, '-c', 'import sys; sys.path.insert(0, "tools"); '
+                        'import numpy, lz4.block, installer.steps, nxextract, ncastorage; '
                         'print("python ok: numpy", numpy.__version__)'],
                        cwd=out, capture_output=True, text=True)
     if r.returncode:
@@ -233,22 +237,22 @@ def smoke(out):
             sys.exit(f'{script} does not start with python3:\n{r.stderr[-2000:]}')
     print(f'setup scripts start: {", ".join(SETUP_SCRIPTS)}')
     if shutil.which('xvfb-run'):
-        r = subprocess.run(['xvfb-run', '-a', py, '-I', '-m', 'installer.gui', '--selftest'], cwd=out,
+        r = subprocess.run(['xvfb-run', '-a', py, '-X', 'utf8', '-m', 'installer.gui', '--selftest'], cwd=out,
                            capture_output=True, text=True, timeout=120)
         if r.returncode:
             sys.exit('window selftest failed:\n' + r.stderr)
         print('window selftest: ok (xvfb)')
     else:
         print('window selftest: skipped (no xvfb-run)')
-    r = subprocess.run([py, '-I', '-m', 'installer.update', '--help'], cwd=out, capture_output=True, text=True,
-                       timeout=60)
+    r = subprocess.run([py, '-X', 'utf8', '-m', 'installer.update', '--help'], cwd=out, capture_output=True,
+                       text=True, timeout=60)
     if r.returncode:
         sys.exit(f'updater does not start with python3:\n{r.stderr[-2000:]}')
     # a setup run without game files: the folder check passes, then it must ask for the game files
     dest = WORK / 'smoke-dest-linux'
     shutil.rmtree(dest, ignore_errors=True)
-    r = subprocess.run([py, '-I', '-m', 'installer', '--dest', str(dest)], cwd=out, capture_output=True, text=True,
-                       timeout=120)
+    r = subprocess.run([py, '-X', 'utf8', '-m', 'installer', '--dest', str(dest)], cwd=out, capture_output=True,
+                       text=True, timeout=120)
     if r.returncode != 1 or 'Pick the base game file' not in r.stdout:
         sys.exit(f'setup smoke run: expected it to ask for the game files, got exit {r.returncode}:\n{r.stdout[-2000:]}')
     print('setup smoke run: ok (asks for the game files)')
