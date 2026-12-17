@@ -341,10 +341,19 @@ static void crash_handler(const PlatCrash *x) {
 // can start the game the way it wants without writing mlb.cfg: --fullscreen, --fps-limit 120, --set KEY=VALUE. A flag
 // is for this run: it beats mlb.cfg and the environment, and is not written into mlb.cfg (the in-game menu still saves
 // what the player changes there). A self-restart (plat_restart) starts with the same command line.
+// curveball: the program's name in the command-line texts: mlb on Linux, mlb.exe on Windows (docs/linux.md).
+#if defined(_WIN32)
+#define MLB_PROG "mlb.exe"
+#define MLB_HELP_HINT "\n" MLB_PROG " --help in a console window lists every setting."
+#else
+#define MLB_PROG "mlb"
+#define MLB_HELP_HINT "\n" MLB_PROG " --help in a terminal lists every setting."
+#endif
+
 static const char USAGE[] =
-    "usage: mlb.exe [options]\n"
+    "usage: " MLB_PROG " [options]\n"
     "\n"
-    "Game files (default: game/exefs, game/romfs and profile beside mlb.exe):\n"
+    "Game files (default: game/exefs, game/romfs and profile beside " MLB_PROG "):\n"
     "  --game DIR             the extracted game: DIR/exefs and DIR/romfs\n"
     "  --exefs DIR            the game's code (main, sdk, rtld, main.npdm)\n"
     "  --romfs DIR            the game's data\n"
@@ -386,8 +395,7 @@ static void cli_say(int error, const char *text, int with_settings) {
         return;
     }
     char box[2400];
-    snprintf(box, sizeof box, "%s%s", text, with_settings ? "\nmlb.exe --help in a console window lists every "
-             "setting." : "");
+    snprintf(box, sizeof box, "%s%s", text, with_settings ? MLB_HELP_HINT : "");
     plat_message(error ? "Curveball: wrong command line" : "Curveball", box);
 }
 
@@ -488,14 +496,14 @@ int main(int argc, char **argv) {
             int off = 0;
             if (!m && !eq && !strncmp(name, "no-", 3) && (m = flag_setting(name + 3, len - 3, k)))
                 off = 1;
-            if (!m) return usage_error("Unknown option %s (mlb.exe --help lists every setting).", a);
+            if (!m) return usage_error("Unknown option %s (" MLB_PROG " --help lists every setting).", a);
             int onoff = m->values && !strcmp(m->values, "0|1");
             if (off && !onoff) return usage_error("%s: only a 0|1 setting has a --no- form.", a);
             if (eq) cli_set(k, eq + 1);
             else if (off) cli_set(k, "0");
             else if (i + 1 < argc && strncmp(argv[i + 1], "--", 2)) cli_set(k, argv[++i]);
             else if (onoff) cli_set(k, "1");
-            else return usage_error("%s needs a value (mlb.exe --help lists them).", a);
+            else return usage_error("%s needs a value (" MLB_PROG " --help lists them).", a);
         } else {
             return usage_error("Unknown argument %s.", a);
         }

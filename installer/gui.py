@@ -31,6 +31,7 @@ import json
 import os
 import queue
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -48,6 +49,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LAYOUT = layouts.find(ROOT)
 SETTINGS = LAYOUT.state
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+LINUX = sys.platform.startswith('linux')   # curveball: the Linux side of the window and the launcher below
 GIB = 1 << 30
 UPDATE_EVERY = 20 * 3600   # straight_to_game asks GitHub for a newer release at most this often (seconds)
 # The window's own arguments; every other one is the game's (mlb.exe)
@@ -116,7 +118,7 @@ def install_state(dest):
     """The install's curveball-install.json, or None when dest holds no finished install."""
     try:
         p = Path(dest)
-        if not (p / 'mlb.exe').is_file():
+        if not (p / layouts.GAME_EXE).is_file():
             return None
         return json.loads(state_file(p).read_text(encoding='utf-8'))
     except (OSError, ValueError, TypeError):
@@ -142,11 +144,24 @@ def shift_held():
 def start_game(dest, args=()):
     """mlb.exe of dest, with the game's arguments; False (and why) when it could not start."""
     try:
-        subprocess.Popen([str(Path(dest) / 'mlb.exe'), *args], cwd=dest,
-                         creationflags=subprocess.DETACHED_PROCESS | NO_WINDOW, close_fds=True)
+        # curveball: DETACHED_PROCESS and CREATE_NO_WINDOW are Windows-only; on Linux mlb simply starts in
+        # its own session, so it outlives this window and a terminal's Ctrl+C
+        extra = ({'start_new_session': True} if LINUX else
+                 {'creationflags': subprocess.DETACHED_PROCESS | NO_WINDOW})
+        subprocess.Popen([str(Path(dest) / layouts.GAME_EXE), *args], cwd=dest, close_fds=True, **extra)
         return True, None
     except OSError as e:
         return False, e
+
+
+def open_path(path):
+    """Open a file, folder or URL with the desktop's default handler.
+    curveball: os.startfile is Windows-only; Linux goes through xdg-open."""
+    if LINUX:
+        subprocess.Popen(['xdg-open', str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    else:
+        os.startfile(path)
 
 
 def newer_release(settings):
@@ -653,8 +668,11 @@ class App:
             side='left')
         self.warnings, self.error, self.log_path, self.result = [], None, None, None
         cmd = [str(LAYOUT.python), '-I', '-X', 'utf8', '-c', RUN_CLI, str(ROOT), *args]
+        # curveball: Linux has no CREATE_NO_WINDOW; the setup runs in its own session so Cancel and the
+        # window's close can kill its whole tree (kill_setup below)
+        extra = {'start_new_session': True} if LINUX else {'creationflags': NO_WINDOW}
         self.proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+                                     stdin=subprocess.DEVNULL, **extra)
         threading.Thread(target=self.read_events, args=(self.proc,), daemon=True).start()
 
     def read_events(self, proc):
@@ -746,13 +764,25 @@ class App:
         self.bar.configure(mode='determinate', value=0)
         ttk.Button(foot, text='Back', style='Accent.TButton', command=self.show_form).pack(side='right')
         if self.log_path:
-            ttk.Button(foot, text='Open setup log', command=lambda: os.startfile(self.log_path)).pack(
+            ttk.Button(foot, text='Open setup log', command=lambda: open_path(self.log_path)).pack(
                 side='right', padx=self.px(8))
 
     def cancel(self):
         if self.proc and messagebox.askyesno('Cancel', 'Stop the setup? Finished work is kept, and the next start '
                                                         'continues where it stopped.', parent=self.root):
             self.result = 'cancelled'
+            self.kill_setup()
+
+    def kill_setup(self):
+        """Stop the setup child and everything it started.
+        curveball: Windows kills the tree with taskkill; Linux has no taskkill, and run_setup starts the
+        setup in its own session, so the whole group dies at once."""
+        if LINUX:
+            try:
+                os.killpg(os.getpgid(self.proc.pid), signal.SIGKILL)
+            except OSError:
+                pass   # already gone
+        else:
             # the whole tree: the setup, the extraction or the compiler and its jobs
             subprocess.run(['taskkill', '/T', '/F', '/PID', str(self.proc.pid)], capture_output=True,
                            creationflags=NO_WINDOW)
@@ -802,7 +832,7 @@ class App:
         if detect.ryujinx_save():
             ttk.Button(more, text='Import Ryujinx save', command=lambda: self.import_save(dest)).pack(
                 side='left', padx=gap)
-        ttk.Button(more, text='Open install folder', command=lambda: os.startfile(dest)).pack(side='left', padx=gap)
+        ttk.Button(more, text='Open install folder', command=lambda: open_path(dest)).pack(side='left', padx=gap)
         if not outdated:
             ttk.Button(more, text='Repair', command=lambda: self.run_setup(['--dest', str(dest)], dest)).pack(
                 side='left', padx=gap)
@@ -861,7 +891,7 @@ class App:
         card = self.card(box, OK)
         row = ttk.Frame(card, style='Card.TFrame')
         row.pack(fill='x')
-        ttk.Button(row, text="What's new", command=lambda: os.startfile(info['page'])).pack(side='right')
+        ttk.Button(row, text="What's new", command=lambda: open_path(info['page'])).pack(side='right')
         ttk.Button(row, text='Download and update', style='Accent.TButton',
                    command=lambda: self.start_download(info)).pack(side='right', padx=px(8))
         ttk.Label(row, text=f'Version {info["version"]} of the port is available', style='CardTitle.TLabel').pack(
@@ -930,7 +960,7 @@ class App:
     def play(self, dest):
         ok, e = start_game(dest, game_args())
         if not ok:
-            messagebox.showerror('Play', f'mlb.exe could not start: {e}', parent=self.root)
+            messagebox.showerror('Play', f'{layouts.GAME_EXE} could not start: {e}', parent=self.root)
             return
         self.root.after(500, self.root.destroy)
 
@@ -939,7 +969,7 @@ class App:
                                    'install? The current save is kept in profile\\save-before-import. Close the game '
                                    'first.', parent=self.root):
             return
-        r = subprocess.run([str(Path(dest) / 'mlb.exe'), '--import-save'], cwd=dest, capture_output=True,
+        r = subprocess.run([str(Path(dest) / layouts.GAME_EXE), '--import-save'], cwd=dest, capture_output=True,
                            creationflags=NO_WINDOW)
         text = (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
         (messagebox.showinfo if r.returncode == 0 else messagebox.showerror)(
@@ -983,8 +1013,7 @@ class App:
                                                           'kept.', parent=self.root):
             return
         if self.proc:
-            subprocess.run(['taskkill', '/T', '/F', '/PID', str(self.proc.pid)], capture_output=True,
-                           creationflags=NO_WINDOW)
+            self.kill_setup()
         if self.download_cancel:   # the download thread stops at its next block; its partial file is removed
             self.download_cancel.set()
         self.root.destroy()

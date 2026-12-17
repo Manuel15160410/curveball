@@ -7,6 +7,16 @@
 
 #if defined(__x86_64__)
 #include <immintrin.h>
+// curveball: SHA-NI detection without __builtin_cpu_supports("sha"), which only exists in newer clang (the Windows
+// dev machine has 23; Ubuntu 24.04 ships 18) and, under the MSVC-compatible driver, <cpuid.h> is not there either.
+// CPUID leaf 7, EBX bit 29 reports SHA-NI on every compiler.
+#if defined(_MSC_VER)
+#include <intrin.h>
+static int cpu_sha_ni(void) { int r[4]; __cpuidex(r, 7, 0); return (r[1] >> 29) & 1; }
+#else
+#include <cpuid.h>
+static int cpu_sha_ni(void) { unsigned a, b, c, d; __get_cpuid_count(7, 0, &a, &b, &c, &d); return (b >> 29) & 1; }
+#endif
 #endif
 
 static const uint32_t K[64] = {
@@ -78,7 +88,7 @@ __attribute__((target("sha,sse4.1"))) static void blocks_ni(uint32_t h[8], const
 static void blocks(uint32_t h[8], const uint8_t *p, size_t n) {
 #if defined(__x86_64__)
     static int ni = -1;
-    if (ni < 0) ni = __builtin_cpu_supports("sha") && __builtin_cpu_supports("sse4.1");
+    if (ni < 0) ni = cpu_sha_ni() && __builtin_cpu_supports("sse4.1");
     if (ni) return blocks_ni(h, p, n);
 #endif
     blocks_c(h, p, n);

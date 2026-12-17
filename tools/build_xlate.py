@@ -7,6 +7,10 @@ tools/vendor/ryujinx (Ryujinx 1.3.2 subset, MIT; byte-identical to TotK's tools/
 patches there with `git apply`, and runs `dotnet publish` with NativeAOT. Needs the .NET 10 SDK and the MSVC linker
 (Visual Studio 2022 with the C++ workload, found through vswhere.exe).
 
+On Linux (docs/linux.md) it publishes `work/xlate/totk_xlate` for linux-x64 instead: no vswhere (NativeAOT links
+with the clang on PATH). Note the cache identity below hashes this script, so this change makes every player's
+shader cache rebuild once (docs/linux.md held it back until a Linux release needed it: this is that release).
+
 Next to the exe it writes totk_xlate.id, a sha256 over everything the build reads; runtime/core/gfx_shader.c puts it
 into every shader cache key.
 
@@ -22,11 +26,13 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+LINUX = sys.platform.startswith('linux')
 VENDOR = ROOT / "tools" / "vendor" / "ryujinx"
 TOTK_VENDOR = ROOT / "refs" / "totk" / "tools" / "vendor" / "ryujinx"
 XLATE = ROOT / "tools" / "xlate"
 BUILD = ROOT / "work" / "xlate"
-EXE = "totk_xlate.exe"
+EXE = "totk_xlate" if LINUX else "totk_xlate.exe"
+RID = "linux-x64" if LINUX else "win-x64"
 VSWHERE_DIR = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft Visual Studio" / "Installer"
 PATCHES = 14   # TotK's 15 less 0010 (PCSS sun shadows) and 0011 (shadow filter spread): TotK's look, not Maxwell's;
                # plus mlbts-native 0017 (memory loads stay in place)
@@ -99,10 +105,11 @@ def main() -> None:
     dotnet = shutil.which("dotnet")
     if not dotnet:
         sys.exit("missing: dotnet (.NET 10 SDK)")
-    if not (VSWHERE_DIR / "vswhere.exe").is_file():
+    if not LINUX and not (VSWHERE_DIR / "vswhere.exe").is_file():
         sys.exit(f"missing: vswhere.exe in {VSWHERE_DIR}; NativeAOT cannot link without it")
     env = dict(os.environ)
-    env["PATH"] = str(VSWHERE_DIR) + os.pathsep + env["PATH"]
+    if not LINUX:   # curveball: vswhere only for the Windows MSVC link; Linux NativeAOT links with clang on PATH
+        env["PATH"] = str(VSWHERE_DIR) + os.pathsep + env["PATH"]
     env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
     BUILD.mkdir(parents=True, exist_ok=True)
     verify_vendor()
@@ -114,7 +121,7 @@ def main() -> None:
         shutil.copy2(XLATE / name, work / name)
     out = BUILD / "publish"
     shutil.rmtree(out, ignore_errors=True)
-    cmd = [dotnet, "publish", str(work / "totk_xlate.csproj"), "-c", "Release", "-r", "win-x64", "-p:PublishAot=true",
+    cmd = [dotnet, "publish", str(work / "totk_xlate.csproj"), "-c", "Release", "-r", RID, "-p:PublishAot=true",
            "-p:InvariantGlobalization=true", f"-p:RyuSrc={src}", "-o", str(out)]
     if subprocess.run(cmd, env=env).returncode != 0:
         sys.exit("dotnet publish failed")

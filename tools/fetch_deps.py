@@ -12,6 +12,9 @@
 
 The same versions as TotK Recomp (THIRD_PARTY_NOTICES.md there). Downloads are checked against the SHA-256 recorded
 below on the first successful fetch: a mismatch stops.
+
+On Linux (docs/linux.md) only the headers are needed: the build links the system's libvulkan and libSDL3, and the
+Windows .lib/.dll are made from the GPU driver's vulkan-1.dll, which does not exist there.
 """
 import argparse
 import hashlib
@@ -26,6 +29,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+LINUX = sys.platform.startswith('linux')
 LLVM = Path(r'C:\Program Files\LLVM\bin')
 HEADERS_URL = 'https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/refs/tags/v1.4.363'
 VMA_URL = ('https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/v3.4.0/include/'
@@ -91,9 +95,12 @@ def sdl3(out):
                 continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(zf.read(name))
-    if not (out / 'bin' / 'SDL3.dll').is_file():
+    if not LINUX and not (out / 'bin' / 'SDL3.dll').is_file():
         raise SystemExit(f'{SDL_URL}: no lib/x64/SDL3.dll inside')
-    print(f'SDL {SDL_VERSION} ->', out / 'include' / 'SDL3', 'and', out / 'bin' / 'SDL3.dll')
+    if LINUX:
+        print(f'SDL {SDL_VERSION} ->', out / 'include' / 'SDL3')
+    else:
+        print(f'SDL {SDL_VERSION} ->', out / 'include' / 'SDL3', 'and', out / 'bin' / 'SDL3.dll')
 
 
 def import_lib(out):
@@ -119,7 +126,10 @@ def main():
     headers(a.out)
     vma(a.out)
     sdl3(a.out)
-    import_lib(a.out)
+    if LINUX:
+        print('Linux: headers only (the build links the system libvulkan and libSDL3)')
+    else:
+        import_lib(a.out)
 
 
 if __name__ == '__main__':

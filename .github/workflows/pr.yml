@@ -45,6 +45,183 @@ jobs:
           }
           "xlate=$xlate" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
+  checks-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Repo hygiene
+        run: python -I tools/check_content.py --all
+
+      - name: Python syntax
+        run: |
+          python -I -c "import glob, py_compile; files = sorted(glob.glob('recomp/*.py') + glob.glob('tools/*.py') + glob.glob('tools/equipment/**/*.py', recursive=True) + glob.glob('tools/packages/**/*.py', recursive=True) + glob.glob('installer/*.py') + glob.glob('installer/tests/*.py')); [py_compile.compile(f, doraise=True) for f in files]; print(f'py_compile OK: {len(files)} files')"
+
+      - name: Shader translator patch check (the same patches the Linux publish applies)
+        run: |
+          python -I -c "import sys; sys.path.insert(0, 'tools'); import build_xlate; build_xlate.prepare_sources()"
+
+      - name: AES primitive (the Linux OpenSSL backend of tools/swcrypto.py)
+        run: |
+          python -m pip install --quiet numpy
+          python -I - <<'EOF'
+          import sys
+          sys.path.insert(0, 'tools')
+          import swcrypto
+          key = bytes(range(16))                      # NIST SP 800-38A F.1.1 AES-128-ECB vector
+          pt = bytes.fromhex('00112233445566778899aabbccddeeff')
+          ct = swcrypto.AesEcb(key).encrypt(pt)
+          assert ct.hex() == '69c4e0d86a7b0430d8cdb78070b4c55a', ct.hex()
+          assert swcrypto.AesEcb(key).decrypt(ct) == pt
+          data = bytes(range(256)) * 3                # CTR round-trip (NCA sections)
+          enc = swcrypto.aes_ctr(key, bytes(8), 0, data)
+          assert swcrypto.aes_ctr(key, bytes(8), 0, enc) == data
+          print('swcrypto OK')
+          EOF
+
+      - name: Installer and tools tests
+        run: |
+          python -m pip install --quiet numpy lz4
+          python -I -m unittest discover -s installer/tests
+          python -I -m unittest discover -s tools/equipment/tests
+          python -I -m unittest discover -s tools/packages/tests
+
+      - name: Vulkan probe (real loader, no GPU needed)
+        run: |
+          sudo apt-get install -y -qq libvulkan1
+          python -I installer/_vulkan_probe.py
+
+      - name: No Win32 calls outside #ifdef (shared runtime sources)
+        run: |
+          python -I - <<'EOF'
+          import re
+          import sys
+          from pathlib import Path
+          bad = []
+          for f in sorted(Path('runtime').rglob('*.[ch]')) + sorted(Path('runtime').rglob('*.cpp')):
+              if 'win' in f.name or 'win' in str(f.parent):
+                  continue   # these files are the Windows-only implementations: every call in them is fine
+              text = f.read_text(encoding='utf-8', errors='replace')
+              lines = text.splitlines()
+              for i, line in enumerate(lines, 1):
+                  s = re.sub(r'//.*$', '', line)
+                  win = re.search(r'\b(GetAsyncKeyState|CreateFileW|MessageBoxW|RegOpenKey|IsProcessorFeaturePresent'
+                                  r'|GetWriteWatch|VirtualAlloc|__try|WinMain)\s*\(', s)
+                  if win and '_WIN32' not in s:
+                      window = '\n'.join(lines[max(0, i - 8):i + 2])
+                      if not re.search(r'#\s*if(?:def)?\s+.*_WIN32', window):
+                          bad.append(f'{f}:{i}: {win.group(1)} outside a _WIN32 guard')
+          for b in bad:
+              print(b)
+          if bad:
+              sys.exit(f'{len(bad)} Win32 call(s) without a _WIN32 guard in shared runtime sources')
+          print('no unguarded Win32 calls in runtime/ shared sources')
+          EOF
+
+  checks-linux-py310:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Python 3.10 syntax and tests (the Ubuntu 22.04 floor)
+        run: |
+          python -m pip install --quiet numpy lz4
+          python -I -c "import glob, py_compile; files = sorted(glob.glob('recomp/*.py') + glob.glob('tools/*.py') + glob.glob('tools/equipment/**/*.py', recursive=True) + glob.glob('tools/packages/**/*.py', recursive=True) + glob.glob('installer/*.py') + glob.glob('installer/tests/*.py')); [py_compile.compile(f, doraise=True) for f in files]; print(f'py_compile OK: {len(files)} files')"
+          python -I -m unittest discover -s installer/tests
+
+  xlate-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build the Linux shader translator
+        run: python -I tools/build_xlate.py
+
+      - name: Verify xlate outputs
+        run: |
+          test -x work/xlate/totk_xlate || { echo "missing or not executable: work/xlate/totk_xlate"; exit 1; }
+          test -f work/xlate/totk_xlate.id || { echo "missing: work/xlate/totk_xlate.id"; exit 1; }
+          echo "linux-x64 translator and its identity built"
+
+  checks-linux-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Headers only (fetch_deps.py fetches no .lib/.dll on Linux)
+        run: python -I tools/fetch_deps.py
+
+      - name: A layout.h for the sources that read it (loader.c, memory.c)
+        run: |
+          mkdir -p work/gen
+          cat > work/gen/layout.h <<'H'
+          // CI stub: the real one is generated from the game (recomp/gen.py, recomp/layout.py); these
+          // constants are all the shared runtime sources' syntax check needs.
+          #define MOD_MAIN_BASE 0x7001000000ull
+          #define MOD_MAIN_SIZE 0x100000ull
+          #define MOD_SDK_BASE 0x7002000000ull
+          #define MOD_SDK_SIZE 0x100000ull
+          #define MOD_RTLD_BASE 0x7003000000ull
+          #define MOD_RTLD_SIZE 0x100000ull
+          #define MOD_COUNT 3
+          #define MOD_LIST(X) X(main, MAIN) X(sdk, SDK) X(rtld, RTLD)
+          H
+          # work/gen/prompt_icons.h too: the real one is drawn from Windows fonts (tools/make_prompts.py) and the
+          # syntax check only needs the types prompts.c reads. A one-block stub compiles and links nothing.
+          cat > work/gen/prompt_icons.h <<'P'
+          // CI stub of work/gen/prompt_icons.h (drawn by tools/make_prompts.py on Windows)
+          enum { PROMPT_BLOCKS = 1, PROMPT_RUNS = 1, PROMPT_PATCHES = 1,
+                 PROMPT_SETS = 1, PROMPT_SET_PATCHES = 1, PROMPT_TARGETS = 1 };
+          static const uint64_t prompt_target_hash[1] = {0};
+          static const uint16_t prompt_target_size[1] = {0};
+          static const uint8_t prompt_blocks[16] = {0};
+          static const uint16_t prompt_runs[1][4] = {{0, 0, 0, 0}};
+          static const uint16_t prompt_patches[1][3] = {{0, 0, 0}};
+          static const uint16_t prompt_sets[1][1] = {{0}};
+          P
+
+      - name: Syntax-check the Linux runtime sources with the port's flags
+        run: |
+          sudo apt-get install -y -qq clang
+          # the C flags of tools/build.py; C++ takes -std=c++17 instead of gnu11 (the port's menu)
+          CFLAGS="-march=x86-64-v3 -D_CRT_SECURE_NO_WARNINGS -fsyntax-only"
+          CXXFLAGS="-std=c++17 -march=x86-64-v3 -D_CRT_SECURE_NO_WARNINGS -fsyntax-only"
+          INC="-I runtime/mlb -I runtime/core -I runtime/gfx -I work/gen -I work/deps/include -I work/deps/include/vma -I runtime/third_party/imgui"
+          fail=0
+          for f in runtime/core/platform/linux.c runtime/core/platform/audio_sdl.c runtime/gfx/gfx_window_sdl.c runtime/gfx/ui/menu_sdl.cpp runtime/mlb/swkbd_sdl.c runtime/core/platform/common.c; do
+            [ -f "$f" ] || continue
+            if [ "${f##*.}" = "cpp" ]; then clang -x c++ $CXXFLAGS $INC "$f" || fail=1
+            else clang -std=gnu11 $CFLAGS $INC "$f" || fail=1; fi
+          done
+          # the shared sources: the whole runtime compiles on Windows today, so the Linux path of the same
+          # files is what a syntax check can still catch (a Win32 call without an #ifdef _WIN32 breaks here)
+          for f in $(find runtime/core runtime/mlb runtime/gfx -maxdepth 1 \( -name '*.c' -o -name '*.cpp' \) | grep -v _win | grep -v win32); do
+            if [ "${f##*.}" = "cpp" ]; then clang -x c++ $CXXFLAGS $INC "$f" || fail=1
+            else clang -std=gnu11 $CFLAGS $INC "$f" || fail=1; fi
+          done
+          [ $fail -eq 0 ] || { echo "Linux syntax check failed"; exit 1; }
+          echo "Linux runtime sources compile (syntax-only) with clang $(clang --version | head -1 | grep -o '[0-9]*\.[0-9]*' | head -1)"
+
   xlate:
     needs: checks
     if: github.event_name == 'workflow_dispatch' || needs.checks.outputs.xlate == 'true'

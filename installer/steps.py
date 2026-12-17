@@ -36,7 +36,7 @@ import urllib.request
 from pathlib import Path
 
 from . import detect
-from .layout import GAME_VERSIONS
+from .layout import GAME_EXE, GAME_VERSIONS, LINUX
 
 STATE = 'curveball-install.json'
 LEGACY_STATE = 'mlbts-install.json'   # its name up to 0.1.5: read when there is no STATE, and replaced by it
@@ -211,15 +211,27 @@ class Check(Step):
 
     def run(self, ctx):
         rep, lay, opt = ctx.reporter, ctx.layout, ctx.options
+        if LINUX:
+            self.check_linux(ctx)
         missing = lay.missing()
         if missing:
             raise InstallError('The setup folder is incomplete (' + missing[0] + ' is missing). Unpack the whole '
                                'download again, into an empty folder.')
-        if not detect.avx2():
-            raise InstallError('This CPU has no AVX2. The port needs a CPU from about 2013 or later (Intel Haswell, '
-                               'AMD Zen or newer).')
+        cpu_missing = detect.x86_64_v3_missing()
+        if cpu_missing:
+            raise InstallError('This CPU has no ' + ', '.join(cpu_missing) + '. The game is built for x86-64-v3 '
+                               '(AVX2 and the other flags above), so it needs a CPU from about 2013 or later '
+                               '(Intel Haswell, AMD Zen or newer): not a CPU that has AVX2 but lacks them.')
         if not detect.vulkan():
-            raise InstallError('No Vulkan driver found (vulkan-1.dll). Install the latest driver for your graphics card.')
+            problem = detect.vulkan_problem() if LINUX else None
+            if problem:
+                raise InstallError(problem[0] + '. ' + problem[1])
+            raise InstallError('No Vulkan driver found (' + ('libvulkan.so.1' if LINUX else 'vulkan-1.dll') +
+                               '). Install the latest driver for your graphics card.')
+        else:
+            warn = detect.vulkan_problem() if LINUX else None
+            if warn:
+                rep.warning(warn[0] + '. ' + warn[1])
         # Portable: the game goes in a folder of its own inside the setup folder (MLBTS\ by default, as RecompLauncher
         # does), never in the setup folder itself or one of the setup's own folders, which an update replaces
         if lay.reserved(ctx.dest):
@@ -247,6 +259,53 @@ class Check(Step):
                 raise InstallError(f'Not enough free space next to the setup for the build: it needs {gib(TEMP_BYTES)}'
                                    f', the disk has {gib(tfree)} free. Move the setup folder to a disk with more space.')
         return {}
+
+    def check_linux(self, ctx):
+        """curveball: the Linux system dependencies, each with the install hint that fixes it (docs/linux.md).
+        The kernel is hard: the write watch (PAGEMAP_SCAN) the port needs to play came in 6.7."""
+        rep = ctx.reporter
+        kver = detect.kernel_version()
+        if kver is not None and kver < (6, 7):
+            raise InstallError(f'The kernel is {kver[0]}.{kver[1]}, and playing needs Linux 6.7 or later '
+                               '(SteamOS 3.8+): the port\'s write watch came in 6.7. Update the kernel or your '
+                               'distribution, or play on a newer system.')
+        tools = [t for t in ('clang', 'lld', 'ninja', 'python3') if not shutil.which(t)]
+        if tools:
+            raise InstallError('Missing build tools: ' + ', '.join(tools) + '. Install them (Debian/Ubuntu: '
+                               'sudo apt install clang lld ninja-build python3; Fedora: sudo dnf install clang '
+                               'lld ninja-build python3; Arch: sudo pacman -S clang lld ninja python).')
+        # The window (installer/gui.py, tkinter) is the setup for players: a missing python3-tk used to leave
+        # an ImportError with no explanation. The extraction tools need numpy and lz4; the tools' code needs
+        # a Python of this release's generation (the venv on the dev tree and CI run 3.12, Ubuntu 22.04 has
+        # 3.10: 3.9 is the floor docs/linux.md supports).
+        try:
+            import tkinter  # noqa: F401
+        except ImportError:
+            raise InstallError('This Python has no tkinter, which the setup window needs. Install it: '
+                               'Debian/Ubuntu: sudo apt install python3-tk; Fedora: sudo dnf install python3-tkinter; '
+                               'Arch: it ships with python. The command line (python -m installer --help) works '
+                               'without it.') from None
+        try:
+            import numpy, lz4.block   # noqa: F401
+        except ImportError:
+            raise InstallError('This Python is missing numpy and lz4, which the extraction tools need. Install '
+                               'them: python3 -m pip install numpy lz4 (add --user when the distribution marks '
+                               'its Python externally managed), or its packages (python3-numpy, python3-lz4) '
+                               'where they exist.') from None
+        if sys.version_info < (3, 9):
+            raise InstallError(f'This Python is {sys.version_info.major}.{sys.version_info.minor}, and the setup '
+                               'needs 3.9 or later (3.12 on the dev tree, 3.10 on Ubuntu 22.04): update Python.')
+        gv = detect.glibc_version()
+        if gv:
+            try:
+                old = tuple(int(x) for x in gv.split('.')[:2]) < (2, 35)
+            except ValueError:
+                old = False
+            if old:
+                # Reported, not fatal on its own: the kernel check above already stopped the systems that
+                # cannot play at all (docs/linux.md: Ubuntu 22.04, glibc 2.35, is the floor)
+                rep.warning(f'glibc {gv} is older than 2.35: the prebuilt runtime library may not load. '
+                            'Update your distribution (Ubuntu 22.04 or newer is the floor, docs/linux.md).')
 
     def check_files(self, ctx):
         opt = ctx.options
@@ -404,7 +463,7 @@ class Build(Step):
                            sha256_file(patches) if patches.is_file() else '')
 
     def current(self, ctx, record):
-        return (ctx.dest / 'mlb.exe').is_file()
+        return (ctx.dest / GAME_EXE).is_file()
 
     def run(self, ctx):
         lay, rep = ctx.layout, ctx.reporter
@@ -432,11 +491,26 @@ class Build(Step):
             return False
 
         rep.progress(self.id, 'Compiling', force=True)
-        ctx.run_tool(self.id, py + [lay.tools / 'build.py', '--toolchain', lay.llvm, '--deps', lay.deps,
-                                   '--ninja', lay.ninja, '--runtime-lib', lay.runtime_lib, '--portable',
-                                   '--exefs', ctx.game / 'exefs', '--gen', gen, '--out', out], build_line)
+        # curveball: Linux compiles with the system clang, lld and ninja (build.py finds them on PATH): no
+        # --toolchain and no --ninja, and the result it links is mlb, not mlb.exe. --deps points at the
+        # release's own runtime/deps: its lib/libSDL3.so.0 is what build.py links (docs/linux.md phase 4)
+        if LINUX:
+            # curveball: --pgo off — tools/data/runtime.profdata was trained on the Windows build by a newer
+            # clang, and the clang of an older distribution (Ubuntu 24.04 has 18) stops on its format; the
+            # runtime library the release ships is built without a profile anyway (tools/make_release_linux.py)
+            ctx.run_tool(self.id, py + [lay.tools / 'build.py', '--deps', lay.deps, '--pgo', 'off',
+                                        '--runtime-lib', lay.runtime_lib, '--portable',
+                                        '--exefs', ctx.game / 'exefs', '--gen', gen, '--out', out], build_line)
+        else:
+            ctx.run_tool(self.id, py + [lay.tools / 'build.py', '--toolchain', lay.llvm, '--deps', lay.deps,
+                                        '--ninja', lay.ninja, '--runtime-lib', lay.runtime_lib, '--portable',
+                                        '--exefs', ctx.game / 'exefs', '--gen', gen, '--out', out], build_line)
         rep.progress(self.id, 'Copying the game into the install folder', force=True)
-        for src in (out / 'mlb.exe', out / 'SDL3.dll', lay.xlate, lay.xlate.with_suffix('.id')):
+        # curveball: Linux copies the release's libSDL3.so.0 beside mlb (the $ORIGIN rpath in build.py takes
+        # it first at run time, docs/linux.md), in place of Windows' SDL3.dll from the build output
+        copies = ((out / 'mlb', lay.deps / 'lib' / 'libSDL3.so.0', lay.xlate, lay.xlate.with_suffix('.id')) if LINUX else
+                  (out / 'mlb.exe', out / 'SDL3.dll', lay.xlate, lay.xlate.with_suffix('.id')))
+        for src in copies:
             dst = ctx.dest / src.name
             tmp = dst.with_name(dst.name + '.new')
             shutil.copy2(src, tmp)
@@ -552,6 +626,10 @@ class Packages(Step):
         opt = ctx.options
         if getattr(opt, 'no_packages', False) or getattr(opt, 'no_equipment', False):
             return False
+        # curveball: the option is out on Linux (its server needs a copy of the setup's Python, which a Linux
+        # release does not ship; docs/linux.md defers it): Equipment must see it as not wanted there
+        if LINUX:
+            return False
         return bool(getattr(opt, 'packages', False) or (ctx.state['steps'].get(Packages.id) or {}).get('installed'))
 
     def installed(self, ctx):
@@ -563,6 +641,9 @@ class Packages(Step):
             re.search(r'^\s*(MLB_|TOTK_)?OFFLINE_PACKAGES\s*=\s*1\s*$', cfg, re.M | re.I))
 
     def applies(self, ctx):
+        # curveball: Linux does not ship the server's copy of the Python (PYTHON below); the step stays out
+        if LINUX:
+            return False
         return self.wanted(ctx) or self.installed(ctx)
 
     def key(self, ctx):
@@ -619,13 +700,17 @@ class Finish(Step):
             cfg.write_text(PLAYER_CFG, encoding='utf-8')
         self.upscalers(ctx)
         if opt.shortcut:
-            rep.progress(self.id, 'Making shortcuts', force=True)
-            # the launcher when there is one: it starts the game at once and checks for updates once a day
-            launcher = ctx.layout.root / 'Curveball.exe'
-            shortcuts(launcher if launcher.is_file() and not ctx.layout.dev else dest / 'mlb.exe', dest / 'mlb.exe')
+            if LINUX:
+                # curveball: no .desktop shortcuts yet on Linux (docs/linux.md's follow-up); say so instead
+                rep.warning('--shortcut: Linux desktop shortcuts are not made yet; start Curveball from its folder.')
+            else:
+                rep.progress(self.id, 'Making shortcuts', force=True)
+                # the launcher when there is one: it starts the game at once and checks for updates once a day
+                launcher = ctx.layout.root / 'Curveball.exe'
+                shortcuts(launcher if launcher.is_file() and not ctx.layout.dev else dest / 'mlb.exe', dest / 'mlb.exe')
         if opt.import_save:
             rep.progress(self.id, 'Copying your Ryujinx save', force=True)
-            r = subprocess.run([str(dest / 'mlb.exe'), '--import-save'], cwd=dest, capture_output=True,
+            r = subprocess.run([str(dest / GAME_EXE), '--import-save'], cwd=dest, capture_output=True,
                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             text = (r.stdout + r.stderr).decode('utf-8', 'replace').strip()
             rep.log('import-save: ' + text.replace('\n', '\n  '))
@@ -643,6 +728,11 @@ class Finish(Step):
         Every setup and update looks again, so a new graphics card gets its library at the next update. --dlss / --fsr
         download one whatever the card; --no-dlss / --no-fsr never."""
         rep, opt = ctx.reporter, ctx.options
+        # curveball: DLSS and FSR run on Windows only (docs/linux.md): a Linux install never downloads them,
+        # whatever --dlss/--fsr say
+        if LINUX:
+            rep.log('upscalers: DLSS and FSR are Windows-only; none downloaded on Linux')
+            return
         names = detect.gpus()
         rep.log('graphics cards: ' + (', '.join(names) if names else 'none found in the registry'))
         if opt.dlss or (detect.nvidia_rtx(names) and not opt.no_dlss):

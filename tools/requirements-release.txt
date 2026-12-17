@@ -1,4 +1,7 @@
 # Packages of the release's bundled Python 3.14.9 (tools/make_release.py): what the setup's steps import.
 # numpy: recomp/gen.py, tools/ncastorage.py, tools/swcrypto.py. lz4: recomp/nso.py, tools/ncastorage.py.
+# The Linux release (tools/make_release_linux.py, docs/linux.md) packs no interpreter: its tools run on the
+# system python3 with the distribution's numpy and lz4 (or pip), and its setup checks clang, lld, ninja,
+# tkinter, numpy and lz4 up front.
 numpy==2.5.4
 lz4==4.4.5
