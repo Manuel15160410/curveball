@@ -140,6 +140,10 @@ and Vulkan into a folder in the WSL home; `LD_LIBRARY_PATH` and `PATH` point the
 Next (phase 2): a run on a real Linux PC or a Steam Deck (SteamOS 3.8+), to check the overlay above, frame rate,
 memory, and the controller under Steam Input.
 
+> The community-facing text for this port is drafted in
+> [docs/release-notes-linux-0.1.2-draft.md](release-notes-linux-0.1.2-draft.md) ("experimental", not published
+> yet): it is the note the release will carry when phase 2 validates on real hardware.
+
 ## Curveball 0.1.2: phase 4 on the `linux` branch (2026-12-16)
 
 The setup and the second download, on top of the runtime port (cherry-picked from upstream Fastball's
