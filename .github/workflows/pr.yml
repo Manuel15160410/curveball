@@ -186,6 +186,19 @@ jobs:
           #define MOD_COUNT 3
           #define MOD_LIST(X) X(main, MAIN) X(sdk, SDK) X(rtld, RTLD)
           H
+          # work/gen/prompt_icons.h too: the real one is drawn from Windows fonts (tools/make_prompts.py) and the
+          # syntax check only needs the types prompts.c reads. A one-block stub compiles and links nothing.
+          cat > work/gen/prompt_icons.h <<'P'
+          // CI stub of work/gen/prompt_icons.h (drawn by tools/make_prompts.py on Windows)
+          enum { PROMPT_BLOCKS = 1, PROMPT_RUNS = 1, PROMPT_PATCHES = 1,
+                 PROMPT_SETS = 1, PROMPT_SET_PATCHES = 1, PROMPT_TARGETS = 1 };
+          static const uint64_t prompt_target_hash[1] = {0};
+          static const uint16_t prompt_target_size[1] = {0};
+          static const uint8_t prompt_blocks[16] = {0};
+          static const uint16_t prompt_runs[1][4] = {{0, 0, 0, 0}};
+          static const uint16_t prompt_patches[1][3] = {{0, 0, 0}};
+          static const uint16_t prompt_sets[1][1] = {{0}};
+          P
 
       - name: Syntax-check the Linux runtime sources with the port's flags
         run: |
