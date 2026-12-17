@@ -35,6 +35,14 @@ Everything stays in that folder; deleting it removes the port. Settings are flag
 
 How the setup and the release process work: [docs/release.md](docs/release.md).
 
+### Linux
+
+A native Linux port is in progress on the `linux`/`audit-linux` branches (not released yet): the runtime builds and
+runs with SDL3 and Vulkan, and a `Curveball-<version>-linux.zip` setup is produced by
+`tools/make_release_linux.py`. On Linux you also need: kernel 6.7+ (the write watch), glibc 2.35+, and clang, lld,
+ninja, python3 with tkinter, numpy and lz4 from your distribution. What is verified, and what is not (Steam Deck
+included), is in [docs/linux.md](docs/linux.md).
+
 ## Features
 
 - **Native Windows** executable; **Vulkan 1.3** renderer; Switch shaders translated at run time.
@@ -50,8 +58,8 @@ How the setup and the release process work: [docs/release.md](docs/release.md).
 
 | | Minimum |
 |---|---|
-| OS | Windows 10/11, 64-bit |
-| CPU | x86-64 with AVX2 |
+| OS | Windows 10/11, 64-bit; Linux (see below) |
+| CPU | x86-64-v3: AVX2 and also BMI1/BMI2, FMA, F16C, MOVBE, LZCNT (the setup names what is missing) |
 | GPU | Vulkan 1.3 capable (an NVIDIA RTX card is needed for DLSS) |
 | RAM | 16 GB recommended |
 | Disk | ~40 GB for the extracted game, plus ~2 GB for the build |

@@ -1,6 +1,6 @@
 # Linux and Steam Deck: plan and status
 
-Written 2026-11-19. The question was: what is the best way to bring Fastball to Linux and the Steam Deck?
+Written 2026-11-19 (upstream Fastball). The question was: what is the best way to bring this port to Linux and the Steam Deck? Curveball keeps the answer and its phases below.
 
 ## Short answer
 
@@ -35,7 +35,7 @@ a stopgap. But the player still has to build `mlb.exe`, which means running clan
 frame pays Wine's write-watch emulation (a signal per first write to a page) on top of the translation layer. The
 native build avoids both, and all the reference projects chose it.
 
-## What has to change in Fastball
+## What had to change in the port (upstream Fastball's table)
 
 Already portable (from TotK, unchanged or nearly): the CPU and kernel (`kernel.c` has both the Windows and the ELF
 version of its assembly stub), memory, loader, IPC, the Vulkan back end, `hostfn.c`'s override tables, audio mixing.
@@ -52,10 +52,10 @@ version of its assembly stub), memory, loader, IPC, the Vulkan back end, `hostfn
 | F12 / F9 / F8 keys (`gfx_stubs.c`, `statedump.c`), `MessageBeep`, memory status | `wsys_key_down`, platform calls | small |
 | `packages.c` (Winsock) | BSD sockets (the offline packages server; can stay off at first) | medium |
 | `cfg.c` (`MoveFileExW`) | `plat_file_replace` | tiny |
-| DLSS (`vk_dlaa.c`), FSR 3.1/4 (`vk_ffx.c`) | unavailable on Linux at first (the settings menu greys them out with the reason); FSR 1 and FXAA stay | 0 |
+| DLSS (`vk_dlaa.c`), FSR 3.1/4 (`vk_ffx.c`) | unavailable on Linux: the settings menu greys them out with the reason (the mechanism exists: `vk_dlaa_missing()`/`vk_ffx_missing()` feed `opt_unavailable`); FSR 1 and FXAA stay | 0 |
 | `tools/build.py` (MSVC or llvm-mingw) | a Linux target: system clang + lld, `-lvulkan -lSDL3 -lm -lpthread -ldl`, `$ORIGIN` rpath, no `.rc` | medium |
 | `tools/build_xlate.py` | `-r linux-x64` | tiny |
-| Setup and launcher (`installer/`) | TotK's installer already runs on Linux (glibc and kernel checks); release as a tarball or AppImage with clang and lld bundled | larger, last |
+| Setup and launcher (`installer/`) | ported to Linux (see phase 4 below); the release is a zip that uses the *system's* clang/lld/ninja, not TotK's bundled toolchain | larger, last |
 
 ## Steam Deck specifics
 
@@ -93,10 +93,10 @@ python3 -I tools/build.py --out work/build-linux        # work/build-linux/mlb
 `*_sdl.*`, `platform/linux.c` and `audio_sdl.c` on Linux. The executable links `libvulkan.so.1` and `libSDL3.so.0` (one
 beside `mlb` comes first: `$ORIGIN` rpath), with libstdc++ static.
 
-The shader translator: `tools/build_xlate.py` still builds the Windows one only. For Linux it needs `-r linux-x64` and
-no vswhere check (NativeAOT links it with clang), as TotK's script does. That change is held back on purpose: the
-translator's cache identity hashes `build_xlate.py` itself, so any edit to it makes every player's shader cache rebuild
-once at the next release. It goes in together with the next real translator change.
+The shader translator: `tools/build_xlate.py` publishes `linux-x64` when it runs on Linux (no vswhere; NativeAOT links
+with the clang on PATH). That was held back while this table stood, because the translator's cache identity hashes
+`build_xlate.py` itself: any edit makes every player's shader cache rebuild once. It shipped with the first Linux
+release (phase 4 below records the rebuild), and CI now builds both targets in `xlate` and `xlate-linux`.
 
 What changed in the runtime for Linux (this branch):
 
@@ -232,7 +232,9 @@ llvmpipe under WSL2. AMD (RADV/AMDVLK) and Intel (ANV) follow the same loader pa
 
 Not verified: no Deck or SteamOS here, so none of this is claimed to work.
 
-- SteamOS 3.8+ qualifies (kernel 6.8, RADV, SDL3 present): the requirements above are the same.
+- SteamOS 3.8+ qualifies on its own merits (kernel 6.8, RADV, Debian 12 base): the requirements above are the
+  same. Whether SteamOS itself carries an SDL3 package is unverified here, and the release does not depend on
+  the answer: `$ORIGIN` puts the bundled libSDL3.so.0 first either way.
 - Controls: SDL3's gamepad API reads the Deck's pad as Steam Input presents it; nothing Deck-specific in
   hid.c. Steam Deck verified=NO (no hardware).
 - Gaming Mode: a non-Steam shortcut is the model (Super Odyssey's "Add to Steam"); no shortcut is made

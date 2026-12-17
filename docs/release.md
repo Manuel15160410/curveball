@@ -147,6 +147,23 @@ installer/          the setup
 licenses/, LICENSE, THIRD_PARTY_NOTICES.md, README.txt, VERSION (VERSION plus the commit)
 ```
 
+The Linux release (`tools/make_release_linux.py`, same rules) holds none of what Windows bundles, because a Linux
+player's machine already has it:
+
+```
+Curveball          installer/launcher/curveball, the shell launcher: python3 -m installer.gui
+runtime/           libmlbrt.a (built on Linux, --pgo off: the Windows profile's format stops older clang), the headers,
+                   deps/include (the compile headers) and deps/lib/libSDL3.so.0 (bundled: Ubuntu 24.04 and SteamOS
+                   have no SDL3 package we could rely on, and $ORIGIN puts this copy beside mlb first)
+bin/               totk_xlate and totk_xlate.id (linux-x64)
+recomp/, tools/    the same lifter and tools (no packages/: its server needs a bundled Python), installer/
+licenses/, LICENSE, THIRD_PARTY_NOTICES.md, README.txt (the Linux requirements), VERSION
+```
+
+No `python/`, no `llvm/`, no `recomplauncher.json` (its Linux side is unverified and `layout.py` excludes it from the
+Linux entries), and no `ninja`: the player's clang, lld, ninja and python3 come from the distribution. `README.txt` is
+the player's requirements list (kernel 6.7+, the tools, tkinter, numpy, lz4, Vulkan 1.3, x86-64-v3).
+
 ## Making a release
 
 Once per machine: `tools/fetch_deps.py`, `tools/build_xlate.py`, and `recomp/gen.py` (the runtime library reads the
@@ -164,14 +181,38 @@ data, the generated-code marker, key lines, or is an executable outside the tool
 imports the setup, the window builds every screen (`--selftest`), and a setup run without game files must stop asking
 for them. The zip is `work/release/Curveball-<version>-windows.zip`: publish it.
 
+The Linux one runs on Linux (or WSL2, which builds it fine) with the same inputs as above, plus
+`work/deps/lib/libSDL3.so.0` from an SDL 3.4.18 source build (the version `tools/data/deps.sha256.json` pins) and
+`work/xlate` from `tools/build_xlate.py` run on Linux:
+
+```
+python3 -I tools/make_release_linux.py        # work/release/Curveball-<version>-linux.zip
+```
+
 Before publishing, install from the unpacked release folder once (the setup's full path with the real files), play a
 little and check `logs/mlb.log`. Publishing: a GitHub release with a `v<version>` tag, the zip as its asset, and notes
 that say no game files are included (`docs/release-notes-<version>.md`).
 
+### Two assets, one release
+
+One GitHub release carries both zips, named from the same version: `Curveball-<version>-windows.zip` and
+`Curveball-<version>-linux.zip`. Each updater takes only its own platform's name (a Windows setup never unpacks a
+Linux release over itself, and the other way round), reads the version from the asset name, and refuses a download
+whose SHA-256 GitHub does not list (only verified downloads are installed). The launchers of both platforms ask the
+same releases/latest endpoint and pick their own file.
+
+```
+gh release create v<version> \
+  work/release/Curveball-<version>-windows.zip \
+  work/release/Curveball-<version>-linux.zip \
+  --target <full commit SHA> --title "Curveball <version>" --notes-file docs/release-notes-<version>.md
+```
+
 ## Not yet
 
 - XCI and NSZ input: `tools/romfs_dump.py` reads NSP files only.
-- A CPU without AVX2: the runtime library and the game are built for x86-64-v3 only.
+- A CPU below x86-64-v3 (AVX2 is not enough: BMI1/BMI2, FMA, F16C, MOVBE, LZCNT too): the runtime library and
+  the game are built for it only. The setup's Check names the missing flags (installer/detect.py).
 - Preparing the shaders at install: the game translates them while playing, so the first matches stutter while the
   cache fills.
 - One language (English) in the setup window.

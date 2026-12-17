@@ -174,7 +174,9 @@ def build_sources(out, version):
                       (SRC / 'runtime' / 'core' / 'LICENSE.totk-recomp', 'totk-recomp-LICENSE.txt'),
                       (SRC / 'runtime' / 'third_party' / 'imgui' / 'LICENSE.txt', 'imgui-LICENSE.txt')):
         shutil.copy2(src, lic / name)
-    for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md', 'recomplauncher.json'):   # recomplauncher.json: events.ProgressLines
+    # No recomplauncher.json: the Linux layout excludes it from RELEASE_ENTRIES (its Linux side is unverified),
+    # so shipping it would only leave a file the updater never moves and nothing reads.
+    for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
         shutil.copy2(SRC / name, out / name)
     (out / 'README.txt').write_text(README.format(version=version), encoding='utf-8')
     (out / 'VERSION').write_text(version + '\n', encoding='utf-8')
