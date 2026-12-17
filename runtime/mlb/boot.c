@@ -2,7 +2,9 @@
 // MacNativeGames games/totk/runtime/loader.c and services.c @ b75be8cf (MIT) and LAS Recomp runtime/main.c @ da35b83
 // (MIT). The boot driver: the guest main thread runs the SDK's own nn::init::Start with three host callbacks in
 // place of rtld; the second runs DT_INIT of every loaded module (main, sdk); Start then calls nnMain.
-// TotK's per-version checkpoints, shader prewarm, patch sets, mods and cheats are not ported.
+// TotK's per-version checkpoints and patch sets, its mods and cheats are not ported. The graphics prewarm is: the
+// port's rt_boot never called the two vk_pipeline entry points, so every pipeline and shader a new scene needs was
+// built inline on the replay thread (below).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +14,19 @@
 #include "platform/platform.h"
 
 void res_apply(void);   // resolution.c
+
+// gfx layer (vk_pipeline.c): the asynchronous graphics pipeline builds (workers, draw skipping) and the boot prewarm
+// from pipeline-keys.bin. fastball: MLB's boot never called them (TotK's rt_boot did), which left the port's
+// graphics preparation entirely on the synchronous path: measured on a player's RTTS session and reproduced on an
+// i7-13620H + RTX 4060 laptop (the same hardware), the attract match ran at 57-60 fps with frames of 1.4-14.1 s in it,
+// each one shader translation and pipeline build counted on the replay thread (frametime worst frames: xlate up to
+// 2.3 s, pipeline build up to 8.1 s, "pipelines built in background 0"). The frame is a sum (docs/frame-rate.md): the
+// game waits for its frame's GPU signal, so anything the replay thread builds inline is a freeze. With these two calls
+// a missing pipeline is queued for a background worker (the draw is skipped until it is ready, TotK's TOTK_PIPE_SKIP),
+// a miss in a shader is translated on a translator child in the background, and pipeline-keys.bin records what play
+// built so the next boot prebuilds it before the game starts.
+void vk_pipeline_async_enable(void);
+void vk_pipeline_prewarm(void);
 
 #define SYM_INIT_START "_ZN2nn4init5StartEmmPFvvES2_S2_"
 #define CTOR_DONE 2   // a module's constructor flag after its DT_INIT ran the init_array
@@ -145,6 +160,12 @@ void rt_boot(void) {
     void mlb_heap_init(void);
     mlb_heap_init();   // heap.c: the census callback (MLB_TRACE=perf, MLB_HEAP_CENSUS=1)
     hostfn_seal();
+    // fastball: the graphics pipeline preparation on background threads, and the boot prewarm of what earlier runs
+    // recorded (the declarations above). Before the guest starts: the first draw initialises the pipeline layer, and
+    // with these two in place that first draw finds the builds already queued (or done) instead of building them inline
+    // on the replay thread, where the game's frame waits for them.
+    vk_pipeline_async_enable();
+    vk_pipeline_prewarm();
     rt_log("boot: guest starts %llu ms after process start",
            (unsigned long long)(plat_process_uptime_ns() / 1000000));
     rt_guest_start_ns = kern_now_ns();

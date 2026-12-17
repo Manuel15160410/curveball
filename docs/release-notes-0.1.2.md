@@ -13,6 +13,14 @@
 
 ## What's new
 
+- **Far fewer FPS stutters while playing**: the game's shaders and graphics pipelines are now prepared on background
+  threads instead of blocking the frame, and everything a run has built is recorded and prepared at the next start.
+  Before, the port gave the game a shader or a pipeline it had never seen by building it **inline on the replay
+  thread** — the thread the game's frame waits on — so the first pitch, the first look at a stadium, a new player or a
+  light rig froze the game for a few seconds at a time (a player's log showed frames of 0.5-8 s; reproduced on a laptop,
+  the window went from 23 fps to 60 fps). The first match still stutters a little while it meets the game's shaders
+  for the first time; after that they are prepared before the game starts. Details in
+  [`docs/frame-rate.md`](../docs/frame-rate.md).
 - **Audio no longer degrades and drops out in busy scenes** (matches, Road to the Show, Franchise). Two changes, merged
   as [PR #4](https://github.com/Manuel15160410/curveball/pull/4):
   - the audio mixer's pre-buffer before starting or resuming drops from 20 ms to the 60 ms Windows default — the same
@@ -59,7 +67,11 @@
 
 ## Known issues
 
-- **The first matches stutter** while the game prepares its shaders; they are kept, so it gets smoother as you play.
+- **The first match still stutters** while the game meets new shaders for the first time (the ones drawn into targets
+  that are drawn once, such as lighting, still hold their frame up to a few seconds); after that they are prepared
+  before the game starts, so it gets smoother with every run.
+- A laptop's first start takes a few seconds longer (the preparation runs before the game), and the Windows power plan
+  "Balanced" costs some frame rate on laptops; "High performance" or "Best performance" is better.
 - Audio can still drop out on very slow machines in the heaviest scenes (see above); the fix for that is being tested.
 - Some images and lighting are still wrong or missing in places.
 - The setup takes NSP files only (no XCI or NSZ yet), and only game version 1.0.20 or 1.0.15.
