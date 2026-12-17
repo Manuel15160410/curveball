@@ -26,6 +26,21 @@ Se agradecen los informes de errores, problemas gráficos y pruebas de compatibi
 
 Steam Deck todavía no cuenta con validación oficial.
 
+### Qué incluye esta versión (resumen del trabajo)
+
+- **Runtime Linux nativo**: `platform/linux.c` (kernel, hilos, memoria, write-watch), `audio_sdl.c` (SDL3),
+  ventana y menú SDL3 (`gfx_window_sdl.c`, `menu_sdl.cpp`), teclado en pantalla SDL y `keys.h` compartido.
+- **Segunda descarga**: `Curveball-<version>-linux.zip` con `mlb` (ELF) y `libmlbrt.a` para Linux, SDL3 incluido
+  (`$ORIGIN`), traductor de shaders linux-x64; el de Windows no cambia.
+- **Instalador y actualizador para Linux**: detección de dependencias (kernel 6.7+, Vulkan 1.3 real, x86-64-v3 con
+  flags, tkinter/numpy/lz4) con instrucciones de instalación por distribución, compilación con el clang del
+  sistema, y actualizador que solo acepta su propio paquete y **verifica el SHA-256 obligatoriamente**.
+- **Correcciones que también benefician a Windows**: el actualizador leía un grupo de captura inexistente
+  (`IndexError` con cualquier release), el aviso de CPU pasó de "AVX2" al nivel real de compilación
+  (x86-64-v3), y Vulkan se comprueba con un dispositivo real en vez de la existencia del cargador.
+- **Pruebas**: 30 pruebas unitarias del instalador y los checks nuevos en CI (traductor Linux, compilación de
+  todas las fuentes runtime Linux, Python 3.10 = piso Ubuntu 22.04), más las existentes de Windows.
+
 ### Requisitos (Linux)
 
 Kernel 6.7 o posterior, glibc 2.35 o posterior, driver con Vulkan 1.3, CPU x86-64-v3 (AVX2 **y** BMI1/BMI2, FMA,
