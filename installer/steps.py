@@ -217,12 +217,21 @@ class Check(Step):
         if missing:
             raise InstallError('The setup folder is incomplete (' + missing[0] + ' is missing). Unpack the whole '
                                'download again, into an empty folder.')
-        if not detect.avx2():
-            raise InstallError('This CPU has no AVX2. The port needs a CPU from about 2013 or later (Intel Haswell, '
-                               'AMD Zen or newer).')
+        cpu_missing = detect.x86_64_v3_missing()
+        if cpu_missing:
+            raise InstallError('This CPU has no ' + ', '.join(cpu_missing) + '. The game is built for x86-64-v3 '
+                               '(AVX2 and the other flags above), so it needs a CPU from about 2013 or later '
+                               '(Intel Haswell, AMD Zen or newer): not a CPU that has AVX2 but lacks them.')
         if not detect.vulkan():
+            problem = detect.vulkan_problem() if LINUX else None
+            if problem:
+                raise InstallError(problem[0] + '. ' + problem[1])
             raise InstallError('No Vulkan driver found (' + ('libvulkan.so.1' if LINUX else 'vulkan-1.dll') +
                                '). Install the latest driver for your graphics card.')
+        else:
+            warn = detect.vulkan_problem() if LINUX else None
+            if warn:
+                rep.warning(warn[0] + '. ' + warn[1])
         # Portable: the game goes in a folder of its own inside the setup folder (MLBTS\ by default, as RecompLauncher
         # does), never in the setup folder itself or one of the setup's own folders, which an update replaces
         if lay.reserved(ctx.dest):
@@ -265,6 +274,17 @@ class Check(Step):
             raise InstallError('Missing build tools: ' + ', '.join(tools) + '. Install them (Debian/Ubuntu: '
                                'sudo apt install clang lld ninja-build python3; Fedora: sudo dnf install clang '
                                'lld ninja-build python3; Arch: sudo pacman -S clang lld ninja python).')
+        # The window (installer/gui.py, tkinter) is the setup for players: a missing python3-tk used to leave
+        # an ImportError with no explanation. The extraction tools need numpy and lz4; the tools' code needs
+        # a Python of this release's generation (the venv on the dev tree and CI run 3.12, Ubuntu 22.04 has
+        # 3.10: 3.9 is the floor docs/linux.md supports).
+        try:
+            import tkinter  # noqa: F401
+        except ImportError:
+            raise InstallError('This Python has no tkinter, which the setup window needs. Install it: '
+                               'Debian/Ubuntu: sudo apt install python3-tk; Fedora: sudo dnf install python3-tkinter; '
+                               'Arch: it ships with python. The command line (python -m installer --help) works '
+                               'without it.') from None
         try:
             import numpy, lz4.block   # noqa: F401
         except ImportError:
@@ -272,6 +292,9 @@ class Check(Step):
                                'them: python3 -m pip install numpy lz4 (add --user when the distribution marks '
                                'its Python externally managed), or its packages (python3-numpy, python3-lz4) '
                                'where they exist.') from None
+        if sys.version_info < (3, 9):
+            raise InstallError(f'This Python is {sys.version_info.major}.{sys.version_info.minor}, and the setup '
+                               'needs 3.9 or later (3.12 on the dev tree, 3.10 on Ubuntu 22.04): update Python.')
         gv = detect.glibc_version()
         if gv:
             try:

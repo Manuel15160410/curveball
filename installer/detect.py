@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -243,24 +244,189 @@ def avx2():
         return True
 
 
-def vulkan():
-    # curveball: Linux links libvulkan.so.1 (the loader the driver installs), not System32's vulkan-1.dll
+# curveball: x86-64-v3 is what tools/build.py compiles with (-march=x86-64-v3). AVX2 is necessary but not
+# sufficient: the generated and runtime code may also use BMI1, BMI2, FMA, F16C, MOVBE and LZCNT, which a CPU
+# can lack while having AVX2 (several Atom and low-power Silvermont/Gracemont parts do). The installer checks
+# every flag the level needs and says which one is missing, instead of letting the build fail on an illegal
+# instruction (docs/linux.md, "CPU").
+V3_FLAGS = ('avx', 'avx2', 'bmi1', 'bmi2', 'f16c', 'fma', 'movbe', 'xsave')
+V2_FLAGS = ('sse4_2', 'popcnt')   # the v2 level v3 builds on
+ABM_FLAGS = ('abm', 'lzcnt')      # LZCNT: cpuinfo calls it abm (AMD, and Intel since Haswell)
+
+
+def x86_64_v3_missing():
+    """The x86-64-v3 CPU features this machine lacks: [] when it runs them, None when they cannot be read
+    (unknown: the caller decides, as the old all-or-nothing checks did). Only Linux is covered: /proc/cpuinfo
+    lists the flags, and Windows has no portable CPUID from Python (its setup keeps the AVX2 check below)."""
+    flags = None
     if LINUX:
         try:
-            from ctypes.util import find_library
-            if find_library('vulkan'):
-                return True
-        except Exception:   # noqa: BLE001 (find_library can fail in odd setups; the paths below still check)
-            pass
-        return any(p.exists() for p in (
-            Path('/usr/lib/x86_64-linux-gnu/libvulkan.so.1'),
-            Path('/usr/lib64/libvulkan.so.1'),
-            Path('/usr/lib/libvulkan.so.1'),
-            Path('/lib/x86_64-linux-gnu/libvulkan.so.1'),
-            Path('/usr/lib32/libvulkan.so.1'),
-        ))
-    system = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32'
-    return (system / 'vulkan-1.dll').is_file()
+            text = Path('/proc/cpuinfo').read_text(encoding='utf-8', errors='replace').lower()
+        except OSError:
+            text = ''
+        m = re.search(r'^flags\s*:\s*(\S.*)$', text, re.M)
+        if m:
+            flags = set(m.group(1).split())
+    if flags is None:
+        return None
+    missing = [f for f in V3_FLAGS + V2_FLAGS if f not in flags]
+    if not any(f in flags for f in ABM_FLAGS):
+        missing.append('lzcnt')
+    return missing
+
+
+class VkApplicationInfo(ctypes.Structure):
+    _fields_ = [('sType', ctypes.c_uint32), ('pNext', ctypes.c_void_p), ('pApplicationName', ctypes.c_char_p),
+                ('applicationVersion', ctypes.c_uint32), ('pEngineName', ctypes.c_void_p),
+                ('engineVersion', ctypes.c_uint32), ('apiVersion', ctypes.c_uint32)]
+
+
+class VkInstanceCreateInfo(ctypes.Structure):
+    _fields_ = [('sType', ctypes.c_uint32), ('pNext', ctypes.c_void_p), ('flags', ctypes.c_uint32),
+                ('pApplicationInfo', ctypes.POINTER(VkApplicationInfo)),
+                ('enabledLayerCount', ctypes.c_uint32), ('ppEnabledLayerNames', ctypes.POINTER(ctypes.c_char_p)),
+                ('enabledExtensionCount', ctypes.c_uint32),
+                ('ppEnabledExtensionNames', ctypes.POINTER(ctypes.c_char_p))]
+
+
+def vulkan_devices():
+    """The GPUs Vulkan exposes on this machine: [{name, vendor, api, type}], [] when the loader works but has
+    no device, None when Vulkan cannot start at all (loader missing, instance failed, probe unavailable).
+
+    The walk runs in a subprocess (installer/_vulkan_probe.py): the ctypes loader walk corrupts a driver's
+    state on some systems (an NVIDIA driver on Windows killed the process in the garbage collector at exit),
+    and a probe that dies after printing its line is already too late to matter. The game needs a real
+    device (Vulkan 1.3), so the setup checks one rather than the loader's file (docs/linux.md, "Vulkan")."""
+    probe = Path(__file__).resolve().parent / '_vulkan_probe.py'
+    try:
+        r = subprocess.run([sys.executable, '-I', str(probe)], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    line = (r.stdout or '').strip().splitlines()[-1:] if r.stdout else []
+    if r.returncode != 0 or not line:
+        return None
+    try:
+        devices = json.loads(line[0])
+    except ValueError:
+        return None
+    if devices is None:
+        return None
+    if not isinstance(devices, list):
+        return None
+    return devices
+
+
+def vulkan_devices_inprocess():
+    """The same walk inside this process (the probe's body; the setup calls the subprocess wrapper)."""
+
+
+
+    try:
+        lib = ctypes.CDLL('libvulkan.so.1' if LINUX else 'vulkan-1.dll')
+    except OSError:
+        return None
+    lib.vkGetInstanceProcAddr.restype = ctypes.c_void_p
+    lib.vkGetInstanceProcAddr.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    get_proc = lib.vkGetInstanceProcAddr
+    create = get_proc(None, b'vkCreateInstance')
+    if not create:
+        return None
+    vk_1_3 = (1 << 22) | (3 << 12)
+    # The structs as the C ABI lays them out: pointers are 8-byte aligned, so plain uint32 arrays are wrong
+    # (a compact one made vkCreateInstance dereference garbage and crash on Windows).
+    app = VkApplicationInfo(sType=0, pNext=None, pApplicationName=None, applicationVersion=0,
+                            pEngineName=None, engineVersion=0, apiVersion=vk_1_3)
+    create_info = VkInstanceCreateInfo(sType=1, pNext=None, flags=0, pApplicationInfo=ctypes.pointer(app),
+                                       enabledLayerCount=0, ppEnabledLayerNames=None, enabledExtensionCount=0,
+                                       ppEnabledExtensionNames=None)
+    instance = ctypes.c_void_p()
+    fn = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.POINTER(VkInstanceCreateInfo), ctypes.c_void_p,
+                          ctypes.POINTER(ctypes.c_void_p))(create)
+    if fn(ctypes.byref(create_info), None, ctypes.byref(instance)) != 0:
+        return None
+    try:
+        enum_devices = get_proc(instance, b'vkEnumeratePhysicalDevices')
+        get_props = get_proc(instance, b'vkGetPhysicalDeviceProperties')
+        if not enum_devices or not get_props:
+            return None
+        enum_fn = ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32),
+                                   ctypes.POINTER(ctypes.c_void_p))(enum_devices)
+        count = ctypes.c_uint32(0)
+        if enum_fn(instance, ctypes.byref(count), None) != 0 or count.value == 0:
+            return []
+        devices = (ctypes.c_void_p * count.value)()
+        if enum_fn(instance, ctypes.byref(count), devices) != 0:
+            return None
+        props_fn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(get_props)
+        out = []
+        # One buffer, cleared between devices: a fresh ctypes buffer per device made Python's garbage
+        # collector run mid-loop and the process died at exit in the collector (access violation, measured on
+        # an NVIDIA driver on Windows). The first bytes of VkPhysicalDeviceProperties are all this reads.
+        buf = (ctypes.c_uint8 * 512)()
+        nul = bytes([0])
+        for dev in devices:
+            for i in range(512):
+                buf[i] = 0
+            props_fn(dev, buf)
+            words = [int.from_bytes(bytes(buf[i * 4:i * 4 + 4]), 'little') for i in range(5)]
+            api, _driver, vendor, _devid, devtype = words
+            name = bytes(buf[20:276]).split(nul, 1)[0].decode('utf-8', 'replace')
+            out.append({'name': name, 'vendor': vendor, 'api': api, 'type': devtype})
+        return out
+    finally:
+        # no vkDestroyInstance: this process is the installer's dependency check and exits a moment later.
+        # Destroying the instance through the raw proc address corrupted the NVIDIA loader on Windows and the
+        # process died in the garbage collector at exit (faulthandler: "Garbage-collecting"); the instance is
+        # tiny and the loader frees it when the process goes away.
+        pass
+
+
+def vulkan():
+    """True when a Vulkan device is available (the loader alone is not enough: software rasterizers count,
+    the setup warns on them separately)."""
+    devices = vulkan_devices()
+    if devices is None:
+        # Vulkan could not be started at all; the old presence check keeps a strange-but-working setup from
+        # being refused by a check that could not run
+        if LINUX:
+            return any(p.exists() for p in (
+                Path('/usr/lib/x86_64-linux-gnu/libvulkan.so.1'),
+                Path('/usr/lib64/libvulkan.so.1'),
+                Path('/usr/lib/libvulkan.so.1'),
+                Path('/lib/x86_64-linux-gnu/libvulkan.so.1'),
+            ))
+        system = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32'
+        return (system / 'vulkan-1.dll').is_file()
+    return bool(devices)
+
+
+VENDOR_NAMES = {0x1002: 'AMD', 0x10DE: 'NVIDIA', 0x8086: 'Intel'}
+DEVKIND = {1: 'integrated', 2: 'discrete', 3: 'virtual', 4: 'software (CPU)'}
+
+
+def vulkan_problem():
+    """Why this machine cannot run the game's Vulkan, or None when it can: (short, hint). A software-only
+    rasterizer is a warning, not a refusal (the game runs, far below a playable frame rate)."""
+    devices = vulkan_devices()
+    if devices is None:
+        return ('Vulkan could not be started',
+                'Install the Vulkan loader and a driver: Debian/Ubuntu: sudo apt install libvulkan1 '
+                'mesa-vulkan-drivers (AMD/Intel) or the NVIDIA driver (which brings its own Vulkan); Fedora: '
+                'sudo dnf install vulkan-loader mesa-vulkan-drivers; Arch: sudo pacman -S vulkan-icd-loader '
+                'vulkan-mesa-layers (AMD/Intel) or nvidia-utils (NVIDIA). Then reboot.')
+    real = [d for d in devices if d['type'] != 4]
+    best = real or devices
+    ok_api = [d for d in best if d['api'] >= (1 << 22) | (3 << 12)]
+    if not ok_api:
+        names = ', '.join(f'{d["name"]} (Vulkan {d["api"] >> 22}.{(d["api"] >> 12) & 0x3FF})' for d in best)
+        return (f'the graphics devices expose an older Vulkan than the 1.3 the port needs: {names}',
+                'Update the graphics driver (and Mesa, on AMD/Intel): the port needs Vulkan 1.3.')
+    if not real and devices:
+        names = ', '.join(d['name'] for d in devices)
+        return (f'only a software Vulkan device is available: {names}',
+                'A CPU rasterizer runs the game, but far below 60 fps. Install a driver for the graphics card, '
+                'or continue anyway if this machine has no GPU.')
+    return None
 
 
 def kernel_version():

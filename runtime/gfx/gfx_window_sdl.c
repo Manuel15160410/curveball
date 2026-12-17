@@ -264,9 +264,15 @@ static void handle(const SDL_Event *e) {
 static void window_main(void *arg) {
     (void)arg;
     g_window_tid = plat_thread_id();
-    SDL_SetHint(SDL_HINT_APP_ID, "fastball");   // Wayland's app id: the desktop file and the taskbar match it
+    SDL_SetHint(SDL_HINT_APP_ID, "curveball");   // Wayland's app id: the desktop file and the taskbar match it
     SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "0");
     g_video_ok = SDL_Init(SDL_INIT_VIDEO);
+#if !defined(_WIN32)
+    // curveball: SDL_DisableScreenSaver is the API behind the hint above and what the Windows port's keep_awake
+    // does (SetThreadExecutionState): a long inning or a menu with no input must not let the screen sleep. Nothing
+    // re-enables it at exit: the process going away is enough (SDL restores the state).
+    if (g_video_ok) SDL_DisableScreenSaver();
+#endif
     if (!g_video_ok) rt_log("gfx: SDL video init failed (%s)", SDL_GetError());
     // SDL's Vulkan queries need its Vulkan loader, which a window would load at creation: the instance and the device
     // are made before the window.
@@ -275,6 +281,12 @@ static void window_main(void *arg) {
         g_video_ok = 0;
     } else {
         g_ev_base = SDL_RegisterEvents(EV_COUNT);
+        // curveball: (Uint32)-1 when SDL is out of user events: the window's run_on_window would then wait forever
+        // in plat_event_wait on an event that never comes (its own type would collide with SDL's), so refuse early
+        if (g_ev_base == (uint32_t)-1) {
+            rt_log("gfx: SDL has no user event left: the settings window cannot work");
+            g_video_ok = 0;
+        }
         rt_log("gfx: SDL %d.%d.%d, video driver %s", SDL_VERSIONNUM_MAJOR(SDL_GetVersion()),
                SDL_VERSIONNUM_MINOR(SDL_GetVersion()), SDL_VERSIONNUM_MICRO(SDL_GetVersion()), SDL_GetCurrentVideoDriver());
     }
@@ -322,7 +334,7 @@ static void open_window(void *arg) {
     (void)arg;
     int w, h;
     gfx_cfg_window_size(&w, &h);
-    g_win = SDL_CreateWindow("MLB The Show 26 (fastball)", w, h, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    g_win = SDL_CreateWindow("MLB The Show 26 (curveball)", w, h, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!g_win) {
         rt_log("gfx: SDL_CreateWindow failed (%s)", SDL_GetError());
         return;

@@ -164,7 +164,8 @@ def build_sources(out, version):
         shutil.copy2(SRC / 'tools' / f, out / 'tools' / f)
     copy_tree(SRC / 'tools' / 'equipment', out / 'tools' / 'equipment',   # the setup's optional equipment step
               lambda r: '__pycache__' in r or r.startswith('tests/'))
-    copy_tree(SRC / 'installer', out / 'installer', lambda r: '__pycache__' in r or r.startswith('launcher/'))
+    copy_tree(SRC / 'installer', out / 'installer',
+              lambda r: '__pycache__' in r or r.startswith(('launcher/', 'tests/')))
     shutil.copy2(SRC / 'runtime' / 'mlb' / 'mlb.png', out / 'installer' / 'icon.png')
     lic = out / 'licenses'
     lic.mkdir(exist_ok=True)
@@ -173,7 +174,9 @@ def build_sources(out, version):
                       (SRC / 'runtime' / 'core' / 'LICENSE.totk-recomp', 'totk-recomp-LICENSE.txt'),
                       (SRC / 'runtime' / 'third_party' / 'imgui' / 'LICENSE.txt', 'imgui-LICENSE.txt')):
         shutil.copy2(src, lic / name)
-    for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md', 'recomplauncher.json'):   # recomplauncher.json: events.ProgressLines
+    # No recomplauncher.json: the Linux layout excludes it from RELEASE_ENTRIES (its Linux side is unverified),
+    # so shipping it would only leave a file the updater never moves and nothing reads.
+    for name in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
         shutil.copy2(SRC / name, out / name)
     (out / 'README.txt').write_text(README.format(version=version), encoding='utf-8')
     (out / 'VERSION').write_text(version + '\n', encoding='utf-8')
