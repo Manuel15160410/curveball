@@ -1,4 +1,5 @@
-**Curveball 0.1.2: audio fixes for busy scenes — testing pre-release, not published yet.**
+**Curveball 0.1.2: audio fixes for busy scenes and far fewer FPS stutters while playing — testing pre-release, not
+published yet.**
 
 > [!IMPORTANT]
 > **No game files are included.** You need your own copy of MLB The Show 26 with the **1.0.20** update (the 1.0.15
