@@ -41,6 +41,9 @@ API = f'https://api.github.com/repos/{REPO}/releases/latest'
 LINUX = sys.platform.startswith('linux')
 SUFFIX = 'linux' if LINUX else 'windows'
 ASSET = re.compile(rf'^Curveball-(\d+(?:\.\d+)*)-{SUFFIX}\.zip$')
+# The release's asset name must carry a version this updater understands. The regex above has exactly one capture
+# group (the version): an asset without it is not ours, so group(1) is the version. -- keep this comment next to the
+# pattern: a `group(2)` here once passed review by being unexercised (no test called latest()).
 HEADERS = {'User-Agent': 'Curveball', 'Accept': 'application/vnd.github+json'}
 LAUNCHERS = ('Curveball',) if LINUX else ('Curveball.exe',)
 
@@ -62,19 +65,27 @@ def newer(a, b):
 
 
 def latest(timeout=10):
-    """The latest release's setup zip: {version, url, size, sha256 (or None), page}; None when there is none."""
+    """The latest release's setup zip: {version, url, size, sha256 (or None), page}; None when there is none.
+    The version of an asset name is the regex's first group (ASSET has one); a digest GitHub does not list leaves
+    sha256 None, and download() refuses the file then (an unverified setup is not installed)."""
     ctx = ssl.create_default_context()
     req = urllib.request.Request(API, headers=HEADERS)
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
         rel = json.load(r)
-    assets = [(a, ASSET.match(a.get('name') or '')) for a in rel.get('assets') or []]
-    for a, m in assets:
-        if m and a.get('browser_download_url'):
-            digest = a.get('digest') or ''
-            return {'version': m.group(2), 'url': a['browser_download_url'], 'size': int(a.get('size') or 0),
-                    'sha256': digest[7:].lower() if digest.startswith('sha256:') else None,
-                    'page': rel.get('html_url') or f'https://github.com/{REPO}/releases'}
-    return None
+    best, best_key = None, None
+    for a in rel.get('assets') or []:
+        m = ASSET.match(a.get('name') or '')
+        if not m or not a.get('browser_download_url'):
+            continue
+        key = version_key(m.group(1))
+        if key is None or (best_key is not None and key <= best_key):
+            continue   # an unreadable or not-newer version: the newest asset wins, not the first in the list
+        digest = a.get('digest') or ''
+        best_key = key
+        best = {'version': m.group(1), 'url': a['browser_download_url'], 'size': int(a.get('size') or 0),
+                'sha256': digest[7:].lower() if digest.startswith('sha256:') else None,
+                'page': rel.get('html_url') or f'https://github.com/{REPO}/releases'}
+    return best
 
 
 def ready(folder, version):
@@ -122,7 +133,13 @@ def download(info, setup_root, progress=None, cancel=None):
                     progress(f'Downloading version {info["version"]}: {done >> 20} of {total >> 20} MB', done, total)
         if total and done != total:
             raise OSError(f'the download stopped early ({done} of {total} bytes)')
-        if info.get('sha256') and h.hexdigest() != info['sha256']:
+        # Mandatory integrity: a setup whose SHA-256 GitHub does not list (or that does not match) is never
+        # installed, so a partial or tampered download cannot replace a working release.
+        digest = info.get('sha256')
+        if not digest:
+            raise ValueError('GitHub lists no SHA-256 for this download, so its integrity cannot be verified: '
+                             'the update is refused (only verified downloads are installed)')
+        if h.hexdigest() != digest:
             raise ValueError('the download is damaged (its checksum does not match GitHub\'s)')
         part.replace(zpath)
     except BaseException:

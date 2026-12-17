@@ -304,7 +304,7 @@ def build_sources(out, version):
               lambda r: '__pycache__' in r or r.startswith('tests/'))
     copy_tree(SRC / 'tools' / 'packages', out / 'tools' / 'packages',     # the setup's optional packages step
               lambda r: '__pycache__' in r or r.startswith('tests/'))
-    copy_tree(SRC / 'installer', out / 'installer', lambda r: '__pycache__' in r or r.startswith('launcher/'))
+    copy_tree(SRC / 'installer', out / 'installer', lambda r: '__pycache__' in r or r.startswith(('launcher/', 'tests/')))
     shutil.copy2(SRC / 'runtime' / 'mlb' / 'mlb.png', out / 'installer' / 'icon.png')
     lic = out / 'licenses'
     lic.mkdir(exist_ok=True)
