@@ -123,6 +123,29 @@ DLAA costs 1.17 ms of GPU time per frame (`MLB_DLSS_TIMES=1`), most of the GPU's
 Tried and reverted: splitting submissions inside a pass as well as between passes (the GPU's tail stayed at about
 2.7 ms).
 
+### Stutters from the first exposure to a shader or pipeline: the preparation ran inline (fixed, 2026-12-16)
+
+A player's Road to the Show session (Curveball 0.1.1, `logs/mlb.log`, ~48 min, i7-13620H + RTX 4060 laptop) showed what
+the attract-match measurements on the dev PC had already hinted at: the game was at 44-55 fps in play with frequent
+frames of 25-160 ms, and multi-second freezes (up to 8 s) whenever a scene, player, stadium or light rig was met for
+the first time. The same run on the same laptop reproduced it exactly: 57-60 fps in the steady state, then a window of
+23-41 fps whose worst frames were 1.4-14.1 s, with the frame's own accounting showing
+
+```
+frametime:   worst frame 12060: 14125.0 ms; shader translation 2232.9, pipeline build 5609.7, ... replay 11167.4
+```
+
+and every `perf:` line saying `pipelines built in background 0`, `waiting for a shader 0`. Cause: the port's boot
+(`runtime/mlb/boot.c`) never called `vk_pipeline_async_enable()` nor `vk_pipeline_prewarm()` (TotK's `rt_boot` did), so
+`A.on` in `vk_pipeline.c` stayed 0. With it off, a pipeline a draw misses is built **inline on the replay thread**
+(`pipe_miss` mode 0, `create_graphics`: several shader stage libraries, a driver compile each, 5-180 ms cold) and a
+shader a program needs is translated **inline on the replay thread** too (`shader_for` takes the synchronous path
+without `vk_pipeline_async_on()`). The game waits for its frame's GPU signal, and the replay runs before that signal,
+so every inline build is a freeze; the `PIPE_SKIP` / `PIPE_PREBUILD` / `PREWARM_XLATE` rows of the settings menu were
+dead rows for the same reason. With the two calls in place (a draw's miss is queued for a background worker and the draw
+skipped, `TOTK_PIPE_SKIP`; a shader is translated on a translator child; `pipeline-keys.bin` records what play built so
+the next boot prebuilds it before the guest starts), the same window on the same machine: see the section below.
+
 ### Options considered and not taken
 
 - **Translating one frame on several threads at once.** Each draw depends on what earlier draws in the same frame did:
