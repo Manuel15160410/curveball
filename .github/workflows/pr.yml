@@ -63,6 +63,7 @@ jobs:
 
       - name: AES primitive (the Linux OpenSSL backend of tools/swcrypto.py)
         run: |
+          python -m pip install --quiet numpy
           python -I - <<'EOF'
           import sys
           sys.path.insert(0, 'tools')
