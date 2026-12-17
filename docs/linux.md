@@ -196,5 +196,60 @@ Not verified here: a real boot (this machine has no RomFS or keys; phase 2 on a 
 first real run), the GUI window (no display in the test; `xvfb-run` covers it in the release smoke), and the
 release zip end to end (make_release_linux.py's own checks cover it once work/xlate is built).
 
+## Requirements, troubleshooting and what is verified (0.1.2, `audit-linux`)
+
+What the setup itself checks before touching the game files (installer/steps.py, Check step), in the order it
+runs, and what to do when it refuses:
+
+| Check | Needs | When it fails |
+|---|---|---|
+| Kernel | Linux 6.7 or later (the write watch: userfaultfd + PAGEMAP_SCAN; SteamOS 3.8+) | Update the kernel or the distribution; WSL2's kernel is fine, a real GPU needs phase 2 |
+| Build tools | clang, lld, ninja, python3 on PATH | apt/dnf/pacman line in the message |
+| Window | tkinter (python3-tk on Debian/Ubuntu, python3-tkinter on Fedora) | the message says it; the command line works without it |
+| Python | 3.9 or later (dev tree and CI: 3.12, Ubuntu 22.04: 3.10) | update Python |
+| Tools' libraries | numpy and lz4 | pip install numpy lz4, or python3-numpy / python3-lz4 |
+| C library | glibc 2.35 or later (warns below it: the prebuilt runtime library may not load) | update the distribution |
+| CPU | x86-64-v3: AVX, AVX2, BMI1, BMI2, F16C, FMA, MOVBE, LZCNT, SSE4.2, POPCNT, XSAVE | the message names the missing flags; AVX2 alone is not enough (low-power Silvermont/Gracemont parts) |
+| Vulkan | the loader, an instance that starts, a physical device and Vulkan 1.3 on it | the message says what is missing, with the install line for AMD/Intel/NVIDIA per distribution |
+| Graphics | a real GPU (a software device, llvmpipe, warns: the game runs, far below 60 fps) | install the driver, or continue without a GPU |
+
+Two checks are deliberately deeper than "the file exists":
+
+- **CPU.** The game is compiled with `-march=x86-64-v3`, so a CPU that has AVX2 but lacks BMI1/BMI2/FMA/
+  F16C/MOVBE/LZCNT would build fine and die on an illegal instruction mid-match. The setup reads
+  /proc/cpuinfo and names every missing flag. Windows has no portable CPUID from Python and keeps its
+  AVX2 check: same build level, same trap there, a later change.
+- **Vulkan.** libvulkan.so.1's presence is not a driver: the setup creates an instance, enumerates the
+  physical devices and reads each one's name, vendor and API version. A device below Vulkan 1.3 is
+  refused; llvmpipe alone only warns. The walk runs in its own process (installer/_vulkan_probe.py)
+  because the loader's ctypes walk corrupts a driver's state on some systems (an NVIDIA driver on
+  Windows killed the process in the garbage collector at exit).
+
+Verified with real hardware here: an Intel UHD 620 and an NVIDIA RTX 4060 Laptop (Vulkan 1.3 each), and
+llvmpipe under WSL2. AMD (RADV/AMDVLK) and Intel (ANV) follow the same loader path; a Deck runs RADV.
+
+### Steam Deck / SteamOS (honest status)
+
+Not verified: no Deck or SteamOS here, so none of this is claimed to work.
+
+- SteamOS 3.8+ qualifies (kernel 6.8, RADV, SDL3 present): the requirements above are the same.
+- Controls: SDL3's gamepad API reads the Deck's pad as Steam Input presents it; nothing Deck-specific in
+  hid.c. Steam Deck verified=NO (no hardware).
+- Gaming Mode: a non-Steam shortcut is the model (Super Odyssey's "Add to Steam"); no shortcut is made
+  by the Linux setup yet (--shortcut warns).
+- Screen 1280x800 and a lower resolution scale are the frame-rate levers, unmeasured.
+
+### Updates
+
+`Curveball-<version>-linux.zip` only, and only with a SHA-256 that matches GitHub's: an unverified
+download is refused (installer/update.py). The updater replaces only what a release holds and keeps the
+game files, saves and settings; the old release goes to `.update/old-<time>/` and comes back if anything
+fails.
+
+### Uninstall
+
+Delete the setup folder: the game, the setup's state and its memory live inside it (launcher.json, logs/
+in the folder; nothing in ~/.config or ~/.local/share). The dev tree's work/ installs are the same.
+
 Still open (docs/linux.md's phase 3/4 follow-ups): a Deck profile and measurements, the offline packages
 server on Linux, .desktop shortcuts, RecompLauncher's Linux side, and publishing both assets together.
