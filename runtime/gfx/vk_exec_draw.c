@@ -2873,6 +2873,8 @@ static int pipe_memo_on(void) {
 static int aa_composite(VkExec *ex, const GfxShader *fs) {
     enum { N = 1024 };
     static struct { const GfxShader *fs; int8_t yes; } memo[N];
+    static const GfxShader *logged[32];   // the log fires once per shader, not once per frame (fastball: 7655 lines in 4 min)
+    static int logged_n;
     static uint32_t want[8] = {0xdaf10a59u, 0x1d3e4d6bu};
     static int nwant = -1;
     unsigned i = (unsigned)((uintptr_t)fs * 0x9E3779B97F4A7C15ull >> 54);
@@ -2894,7 +2896,12 @@ static int aa_composite(VkExec *ex, const GfxShader *fs) {
         for (int k = 0; k < nwant; k++) yes |= want[k] == h;
     }
     memo[i].fs = fs, memo[i].yes = (int8_t)yes;
-    if (yes) rt_log("vk_aa: composite draw found (fs %08x): the 3D scene it reads is smoothed first", h);
+    if (yes) {
+        int seen = 0;
+        for (int j = 0; j < logged_n; j++)
+            if (logged[j] == fs) { seen = 1; break; }
+        if (!seen && logged_n < 32) { logged[logged_n++] = fs; rt_log("vk_aa: composite draw found (fs %08x): the 3D scene it reads is smoothed first", h); }
+    }
     return yes;
 }
 

@@ -49,6 +49,9 @@ static uint32_t msg_queue[16];
 static unsigned msg_count;
 static int msg_started;
 static unsigned msg_dropped;   // focus messages coalesced or evicted; reported once, then every 64th
+// temp diagnosis (focus freeze, 2026-12-17): how the game drains the queue; removed once diagnosed
+static unsigned recv_empty;
+static unsigned recv_total;
 
 static void msg_drop_note(void) {
     if (++msg_dropped == 1 || (msg_dropped & 0x3f) == 0)
@@ -56,6 +59,7 @@ static void msg_drop_note(void) {
 }
 
 static void msg_push(uint32_t m) {   // holding msg_lock
+    rt_log("am: push message %u (queued before: %u)", m, msg_count);
     if (m == MSG_FOCUS_STATE_CHANGED) {
         for (unsigned i = 0; i < msg_count; i++)
             if (msg_queue[i] == MSG_FOCUS_STATE_CHANGED) return;   // one pending is enough
@@ -106,6 +110,7 @@ static void common_state_getter(IpcSession *s, const IpcRequest *rq, IpcResponse
         plat_mutex_lock(&msg_lock);
         if (!msg_count) {
             plat_mutex_unlock(&msg_lock);
+            if ((++recv_empty & 0x1FF) == 1) rt_log("am: ReceiveMessage: none (%u empty polls)", recv_empty);
             rs->result = AM_R_NO_MESSAGE;
             return;
         }
@@ -113,7 +118,8 @@ static void common_state_getter(IpcSession *s, const IpcRequest *rq, IpcResponse
         memmove(msg_queue, msg_queue + 1, --msg_count * sizeof *msg_queue);
         if (!msg_count) kern_event_clear(msg_event.w);
         plat_mutex_unlock(&msg_lock);
-        if (rt_trace & RT_TRACE_IPC) rt_log("am: message %u", m);
+        recv_total++;
+        rt_log("am: ReceiveMessage -> %u (poll #%u, %u delivered)", m, recv_empty + recv_total, recv_total);
         IPC_OUT(rs, m);
         return;
     }
