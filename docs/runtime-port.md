@@ -143,6 +143,17 @@ The first fetches the pinned Vulkan headers, VMA and SDL 3.4.18 (headers and `SD
 `mlb.exe`. The second builds the shader translator `work/xlate/totk_xlate.exe` with .NET 10 NativeAOT; it needs VS 2022's
 linker. `tools/shader_smoke.py` translates a sample of MLB's FXB shaders offline: 66 of 66 translate.
 
+A runnable `mlb.exe` also needs that translator **at run time**: it turns the game's Maxwell shaders into SPIR-V through
+`totk_xlate.exe --serve`. The runtime looks for it in the `TOTK_XLATE` setting, then beside `mlb.exe`, then in
+`work/xlate/` walking up from the exe (`gfx_shader.c` `init_paths`). A dev build in `work/build` finds
+`work/xlate/totk_xlate.exe` that way, but a **copied or portable** build — a test or diagnostic folder placed anywhere —
+finds nothing unless the translator travels with it. Copy `totk_xlate.exe` and its `totk_xlate.id` (the translator's
+identity, mixed into every shader-cache key) next to `mlb.exe`, or point `TOTK_XLATE` at the exe. Without it every
+translation fails (`translator not found (<none>)`, then `translation failed: translator unavailable`) and the draws that
+need those shaders are skipped — a black or broken picture while the process keeps running. Build it with
+`tools/build_xlate.py` (the vendored MIT Ryujinx sources; the binary is a build artifact and is not committed) or copy
+both files from an installed build; the installer's finish step places them for a real install.
+
 ## Boot progress (1.0.15; 1.0.20 boots the same way)
 
 1. `mem_init` reserves the guest address space; the loader verifies the ExeFS hashes and maps `main`
