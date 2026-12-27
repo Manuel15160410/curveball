@@ -1495,7 +1495,9 @@ static int alias_has_gpu_content(const Tex *src) {
 // cannot clobber src's bytes before they are read. 0 when no replay is recording (e is then not initialised yet).
 // levels: alias_compatible's count. Each image's region has its own texel extent (a block view: blocks of one are
 // texels of the other); the buffer holds the same bytes for both.
-static int alias_copy(Tex *e, const Tex *src, uint32_t levels) {
+// curveball: fresh: e has no content yet. Otherwise an image with memory of its own stays in GENERAL: leaving UNDEFINED
+// again would discard the levels src does not have (a BC7 texture with mips over a one-level block image).
+static int alias_copy(Tex *e, const Tex *src, uint32_t levels, int fresh) {
     int reopen;
     VkCommandBuffer cb = vk_exec_inline_begin(&reopen);
     if (!cb) return 0;
@@ -1528,7 +1530,8 @@ static int alias_copy(Tex *e, const Tex *src, uint32_t levels) {
                            .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT};
     VkImageMemoryBarrier2 ib = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
                                 .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT, .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                .oldLayout = fresh || e->bound_to ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,
+                                .newLayout = VK_IMAGE_LAYOUT_GENERAL,
                                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                                 .image = e->pub.image,
                                 .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS}};
@@ -1538,6 +1541,36 @@ static int alias_copy(Tex *e, const Tex *src, uint32_t levels) {
     vkCmdCopyBufferToImage(cb, buf, e->pub.image, VK_IMAGE_LAYOUT_GENERAL, n, rg);
     barrier(cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, ALL_RW);
     vk_exec_inline_end(reopen);
+    free(rg);
+    return 1;
+}
+
+// curveball: every texel of e's image to zero bytes, at the replay's position between full barriers of the caller. A
+// block-compressed image cannot be cleared (vkCmdClearColorImage; the call crashed Mesa's software driver and is
+// undefined on the others): it takes zero blocks from a buffer. 0: no buffer, nothing recorded.
+static int zero_image(VkCommandBuffer cb, const Tex *e) {
+    if (!format_compressed(e->f.vk)) {
+        VkClearColorValue zero = {{0}};
+        VkImageSubresourceRange r = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+        vkCmdClearColorImage(cb, e->pub.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &r);
+        return 1;
+    }
+    int bw, bh, bpb = img_block(e, &bw, &bh);
+    if (!bpb) return 0;
+    const VkTexImage *p = &e->pub;
+    VkDeviceSize level0 = (VkDeviceSize)level_blocks(p->width, 0, bw) * level_blocks(p->height, 0, bh) * p->depth * (uint32_t)bpb;
+    VkBuffer buf = vk_exec_inline_buffer(level0);   // one layer of level 0, the largest, serves every region
+    uint32_t n = p->levels * p->layers, k = 0;
+    VkBufferImageCopy *rg = buf ? calloc(n, sizeof *rg) : NULL;
+    if (!rg) return 0;
+    for (uint32_t lv = 0; lv < p->levels; lv++)
+        for (uint32_t ly = 0; ly < p->layers; ly++)
+            rg[k++] = (VkBufferImageCopy){.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, lv, ly, 1},
+                                          .imageExtent = {mip(p->width, lv), mip(p->height, lv), mip(p->depth, lv)}};
+    vkCmdFillBuffer(cb, buf, 0, VK_WHOLE_SIZE, 0);
+    barrier(cb, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
+            VK_ACCESS_2_TRANSFER_READ_BIT);   // a fill's stage is a clear's to some, a copy's to others
+    vkCmdCopyBufferToImage(cb, buf, p->image, VK_IMAGE_LAYOUT_GENERAL, n, rg);
     free(rg);
     return 1;
 }
@@ -1607,7 +1640,22 @@ static Tex *entry_of(const tex_t *t) {
             if (alias) vk_watch_keep(t, 1, 1);   // an image over the one written before: the face as it is sampled
         }
         if (tex_alias) {
-            if (src && alias_copy(e, src, src_levels)) {
+            // curveball: a source without all of e's levels (a one-level block image under a BC7 texture with mips) left
+            // the others with whatever the new image's memory held: they come from the storage, or zero (init_image).
+            // Both go into the upload batch, which runs before this part, so e leaves UNDEFINED there. An image bound to
+            // pool memory shares src's bytes and keeps the transition between the halves of the copy.
+            int part = src && src_levels < e->pub.levels && !e->bound_to && vk_exec_recording_fence();
+            if (part) {
+                init_image(e, vk_upload_begin());
+                vk_upload_end();
+                if (e->pub.mirrored) {
+                    vk_mem_changed(e->pub.addr, e->t.L.size, 0, &e->wgen);   // before the storage is read
+                    up_lvmask = src_levels < 32 ? ~0u << src_levels : 0;
+                    upload(e);
+                    up_lvmask = ~0u;
+                }
+            }
+            if (src && alias_copy(e, src, src_levels, !part)) {
                 n_alias_copied++;
                 e->cseq = src->wseq;
                 if (e->pub.mirrored) {   // the content is src's GPU render, newer than the storage bytes
@@ -1616,8 +1664,12 @@ static Tex *entry_of(const tex_t *t) {
                     e->pub.gpu_owned = 1;
                 }
             } else {
-                init_image(e, vk_upload_begin());
-                vk_upload_end();
+                if (!part) {
+                    init_image(e, vk_upload_begin());
+                    vk_upload_end();
+                } else {
+                    e->uploaded = 0;   // the levels of src are missing: the first use uploads every level
+                }
                 if (alias) {
                     if (e->pub.mirrored) n_alias_upload++;
                     else n_alias_uninit++;
@@ -1878,7 +1930,7 @@ static void cube_refresh(Tex *e) {
             (!src || p->wseq > src->wseq) && (l = alias_compatible(e, p)))
             src = p, lv = l;
     if (!src) return;
-    if (!alias_copy(e, src, lv)) {
+    if (!alias_copy(e, src, lv, 0)) {
         if (cube_log())
             rt_log("vk: %s %#llx: newer content (write %llu > %llu) but no replay is recording: not copied yet",
                    cube ? "cube" : "block view", (unsigned long long)e->pub.addr, (unsigned long long)src->wseq,
@@ -1947,7 +1999,7 @@ static void alias_overwritten(Tex *e) {
     if (!vk_exec_recording_fence()) return;   // no replay recording: at the next binding
     uint32_t lv = alias_compatible(e, src);
     const char *what;
-    if (lv && alias_copy(e, src, lv)) {
+    if (lv && alias_copy(e, src, lv, 0)) {
         what = "took its content", n_ow_copied++;
     } else if (!src->f.depth && !src->f.stencil && ow_rows(e, src)) {
         what = "took the rows both have", n_ow_copied++;
@@ -1955,12 +2007,12 @@ static void alias_overwritten(Tex *e) {
         int reopen;
         VkCommandBuffer cb = vk_exec_inline_begin(&reopen);
         if (!cb) return;
-        barrier(cb, ALL_RW, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-        VkClearColorValue zero = {{0}};
-        VkImageSubresourceRange r = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
-        vkCmdClearColorImage(cb, e->pub.image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &r);
-        barrier(cb, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, ALL_RW);
+        const VkPipelineStageFlags2 st = VK_PIPELINE_STAGE_2_CLEAR_BIT | VK_PIPELINE_STAGE_2_COPY_BIT;
+        barrier(cb, ALL_RW, st, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+        int done = zero_image(cb, e);   // curveball: BC textures too (a clear of one is not allowed)
+        barrier(cb, st, VK_ACCESS_2_TRANSFER_WRITE_BIT, ALL_RW);
         vk_exec_inline_end(reopen);
+        if (!done) return;   // at the next binding
         n_ow_cleared++;
         if (e->pub.mirrored) e->gpu_dirty = 0;
         what = "old content cleared";

@@ -356,16 +356,23 @@ static int build_swapchain(void) {
     VkResult r = vkCreateSwapchainKHR(c->device, &ci, NULL, &g_sc);
     if (r != VK_SUCCESS) {
         rt_log("gfx: vkCreateSwapchainKHR failed (%d)", (int)r);
-        g_sc = old;
-        vk_queue_unlock();
-        return 0;
+        g_sc = VK_NULL_HANDLE;
     }
+    // curveball: the old swapchain goes on a failure too. Passing it as oldSwapchain retires it whether or not the call
+    // succeeds (Vulkan spec, vkCreateSwapchainKHR); kept, it could not be presented to again and every later rebuild
+    // handed the retired one over once more, which is not allowed. The next present builds one from nothing.
     for (uint32_t i = 0; i < g_sc_n; i++) {
         vkDestroySemaphore(c->device, g_render_done[i], NULL);
         if (g_sc_view[i]) vkDestroyImageView(c->device, g_sc_view[i], NULL);
         g_sc_view[i] = VK_NULL_HANDLE;
     }
+    g_sc_n = 0;
     if (old) vkDestroySwapchainKHR(c->device, old, NULL);
+    if (r != VK_SUCCESS) {
+        free_capture();
+        vk_queue_unlock();
+        return 0;
+    }
     g_sc_fmt = sf.format;
     g_sc_hdr = hdr;
     vk_hdr_set_active(hdr);

@@ -269,7 +269,9 @@ static void replay_main(void *arg) {
         plat_mutex_lock(&rl);
         if (it.value && ft[it.value % FT_N].value == it.value) ft[it.value % FT_N].re = kern_now_ns();
         if (it.kind == RI_SUBMIT) r_submit_done = it.submit_no;
-        else r_presents_done++;
+        else if (it.kind == RI_PRESENT) r_presents_done++;   // curveball: a release is no present. Counted as one, each
+                                                              // texture release let the game run another frame ahead of
+                                                              // the replay (vk_be_present's frame bound), for good
         r_busy = 0;
         plat_cond_broadcast(&rcv);
     }

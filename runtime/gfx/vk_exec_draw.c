@@ -216,7 +216,7 @@ static const VkPipeInfo *rs_last;        // the last lookup
 static const RsList *rs_last_l;
 
 static uint32_t c0_dim[3], c0_binst;     // the dispatch size and base instance of the draw or dispatch being bound
-static uint64_t bind_gen = 1;            // bumped by every bind op that writes ex->prog, ubo, ssbo, tex or img
+static uint64_t bind_gen = 1;            // bumped by every bind op that writes ex->prog, ubo, ssbo, tex, samp or img
 
 static void cb_done(void *arg) {   // completion thread
     CbRes *r = arg;
@@ -4997,6 +4997,8 @@ static void op_dispatch_ind(VkExec *ex, const p_dispatch_ind *d) {
     VkPipeline p = vk_pipeline_compute(cs, &info);
     if (!p || !info) return warn_once(W_PIPELINE, "a compute pipeline could not be created: dispatches with it are skipped");
     vk_exec_barrier(ex);
+    // curveball: as op_dispatch: a cube over an array written before (by the pass that just ended too) takes its content
+    if (vk_texture_cube_pending()) vk_texture_cube_flush();
     VK_MEM_USE(ip);
     bind_pipeline(ex, VK_PIPELINE_BIND_POINT_COMPUTE, p);
     c0_dim[0] = c0_dim[1] = c0_dim[2] = 0;
@@ -5571,6 +5573,9 @@ void vk_exec_op_draw(VkExec *ex, uint32_t op, const void *payload) {
     case OP_BIND_SAMP: {
         const p_bind_handles *b = payload;
         bind_handles(b->stage >= 0 && b->stage < 6 ? ex->samp[b->stage] : NULL, 128, b);
+        // curveball: the descriptor build reads the separate sampler words (res_tex_handle, rs_list): without this a draw
+        // after a sampler bind alone kept the descriptors of the draw before it, with the old sampler (bind_sig)
+        bind_gen++;
         break;
     }
     case OP_BIND_IMG: {

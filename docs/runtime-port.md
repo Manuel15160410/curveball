@@ -70,6 +70,13 @@ work/build/mlb.exe
 when `work/gen` was generated from another version's `main`. The dev tree runs 1.0.20; 1.0.15's files are in
 `work/update-1.0.15` and `work/romfs-1.0.15` (AGENTS.md, "Game versions").
 
+### Tests of the Vulkan back end
+
+`sh tools/gfxtest/run.sh` (Linux; its header lists what it needs) builds the runtime's Vulkan back end with
+`tools/gfxtest/gfxtest.c` and replays small hand-made NVN command streams: copies, clears, textures sharing storage, the
+replay queue. It reads the results back and fails on any validation error. No GPU (Mesa's software driver will do), game
+files or shaders are needed, so draws and dispatches are not covered.
+
 ### Profile-guided optimisation of the runtime
 
 The runtime (not the game's code) is compiled with `tools/data/runtime.profdata`, counts of which runtime functions and
