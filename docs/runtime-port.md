@@ -77,6 +77,13 @@ when `work/gen` was generated from another version's `main`. The dev tree runs 1
 replay queue. It reads the results back and fails on any validation error. No GPU (Mesa's software driver will do), game
 files or shaders are needed, so draws and dispatches are not covered.
 
+### Tests of the saves and the sound output
+
+- `sh tools/savetest/run.sh` (Linux) runs the file system probe (`mlb.exe --probe-fs`: the RomFS mount, saves, a crash at
+  every step of a Commit, a Commit that fails) without the game, on a made-up RomFS.
+- `sh tools/audiotest/run.sh` (llvm-mingw, and Wine on Linux) runs the WASAPI output against simulated playback devices:
+  one unplugged, one that appears, another default picked in Windows, none at the start.
+
 ### Profile-guided optimisation of the runtime
 
 The runtime (not the game's code) is compiled with `tools/data/runtime.profdata`, counts of which runtime functions and

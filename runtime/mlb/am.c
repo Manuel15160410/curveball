@@ -10,9 +10,12 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "fs.h"
 #include "host.h"
 #include "ipc.h"
 #include "platform/platform.h"
+
+void vk_pipeline_save(void);   // vk_pipeline.c
 
 #define AM_R_NO_MESSAGE 0x680u   // module 128 (am), description 3: ReceiveMessage on an empty queue
 #define AM_R_NO_DATA 0x480u      // module 128, description 2: no launch parameter / channel data
@@ -171,7 +174,16 @@ static void common_state_getter(IpcSession *s, const IpcRequest *rq, IpcResponse
 static void self_controller(IpcSession *s, const IpcRequest *rq, IpcResponse *rs) {
     static AmEvent launchable, suspended_tick;
     switch (rq->cmd) {
-    case 0: rt_log("am: the application asked to exit"); fflush(NULL); exit(0);   // Exit
+    case 0:   // Exit
+        // curveball: as ExitProcess (svc.c) and closing the window do. It called exit(0): a save Commit still running
+        // on its thread was cut off, so the last save was lost, and play time and new pipelines were not written.
+        rt_log("am: the application asked to exit");
+        fs_save_flush();
+        vk_pipeline_save();
+        playtime_save();
+        prof_write();
+        fflush(NULL);
+        plat_exit(0);
     case 1: case 2: return;   // LockExit, UnlockExit
     case 3: case 4: return;   // EnterFatalSection, LeaveFatalSection
     case 9:   // GetLibraryAppletLaunchableEvent: signalled, as Horizon does (and Ryujinx) for a foreground application.

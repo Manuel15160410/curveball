@@ -550,6 +550,10 @@ static void rumble_apply(uint64_t now) {
     plat_mutex_lock(&snap_lock);
     memcpy(want, rumble_want, sizeof want);
     plat_mutex_unlock(&snap_lock);
+    // curveball: MLB_RUMBLE is applied here, where the motors are driven. ov_vib_send used to drop the game's calls while
+    // it was off, the ones that stop the motors too: switched off in the settings menu during a vibration, the pad kept
+    // vibrating (sent again every RUMBLE_RENEW_NS) until the setting was back on.
+    if (!rumble_on) memset(want, 0, sizeof want);
     if (sdl_ok) {
         for (int i = 0; i < npads; i++) {
             SdlPad *p = &pads[i];
@@ -972,7 +976,7 @@ static void ov_vib_send(Cpu *c) {
     const uint8_t *h = arg_p(c, 0);
     const VibrationValue *v = arg_p(c, 1);
     knobs();
-    if (!h || !v || !rumble_on || h[1] >= MAX_PLAYERS) return;
+    if (!h || !v || h[1] >= MAX_PLAYERS) return;
     int p = h[1];
     plat_mutex_lock(&lock);
     if (h[2]) vib_high[p] = v->amp_high > v->amp_low ? v->amp_high : v->amp_low;

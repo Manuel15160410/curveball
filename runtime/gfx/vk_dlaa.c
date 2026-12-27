@@ -364,8 +364,12 @@ static int image2d(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage, 
 
 static void free_size(struct Size *e) {
     const VkCtx *c = vk_ctx();
-    rec_wait_submits();   // fastball: parts handed to the recorder are in the queue first (vk_rec.h rec_submit_part)
+    // curveball: under the queue lock, as every other vkDeviceWaitIdle: Vulkan wants the queue to itself for it, and
+    // the present thread submits and presents at the same time. The settings menu's DLSS model row comes here while the
+    // game runs. The lock waits first for the parts handed to the recorder (vk_rec.h rec_submit_part).
+    vk_queue_lock();
     vkDeviceWaitIdle(c->device);   // a fourth size (rare): the evicted images may still be in flight
+    vk_queue_unlock();
     if (e->out_view) vkDestroyImageView(c->device, e->out_view, NULL);
     if (e->out_tex) vkDestroyImageView(c->device, e->out_tex, NULL);
     if (e->mv_view) vkDestroyImageView(c->device, e->mv_view, NULL);
