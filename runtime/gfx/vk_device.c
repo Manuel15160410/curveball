@@ -679,6 +679,7 @@ void vk_device_fault_report(VkResult r) {
     static PlatMutex lock = PLAT_MUTEX_INIT;
     static int done;
     if (r != VK_ERROR_DEVICE_LOST) return;
+    rt_fatal_hint = "The graphics card stopped (Windows or the driver reset it), so the game cannot go on.";
     plat_mutex_lock(&lock);
     if (done) { plat_mutex_unlock(&lock); return; }
     done = 1;

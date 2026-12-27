@@ -26,6 +26,7 @@ __attribute__((weak)) int prof_sampler_start(void) {
     return 0;
 }
 __attribute__((weak)) void prof_sampler_write(void) {}
+__attribute__((weak)) void prof_stacks_log(void) {}
 __attribute__((weak)) void prof_sampler_frame(uint64_t frame, uint64_t now, uint64_t d) { (void)frame, (void)now, (void)d; }
 
 // MLB_TRACE=perf or the full performance overlay: event counts are taken. Wait times are always taken (frame-time

@@ -168,6 +168,8 @@ void rt_boot(void) {
     vk_pipeline_prewarm();
     rt_log("boot: guest starts %llu ms after process start",
            (unsigned long long)(plat_process_uptime_ns() / 1000000));
+    void freeze_watch_start(void);
+    freeze_watch_start();   // gfx/freeze.c: says in the log what the game waited for when it stops drawing
     rt_guest_start_ns = kern_now_ns();
     kern_run_on_guest_main(guest_main);
     rt_fatal("boot: the guest main thread ended");

@@ -45,7 +45,11 @@ static uint64_t g_table_bytes, g_functions;
 static struct { uint64_t addr; GuestFn fn; } g_host[HOST_CAP];
 static uint64_t g_nhost;
 
+volatile int rt_dying;
+const char *volatile rt_fatal_hint;
+
 void rt_fatal(const char *fmt, ...) {
+    __atomic_store_n(&rt_dying, 1, __ATOMIC_RELEASE);
     va_list ap, again;
     va_start(ap, fmt);
     va_copy(again, ap);
@@ -54,7 +58,9 @@ void rt_fatal(const char *fmt, ...) {
     rt_log_raw("\n", 1);
     va_end(ap);
     char what[800];   // fastball: the same line for the player, when the game runs without a console
-    vsnprintf(what, sizeof what, fmt, again);
+    const char *hint = rt_fatal_hint;   // curveball: first what it means, when the cause is known
+    int k = hint ? snprintf(what, sizeof what, "%.300s\n\n", hint) : 0;
+    vsnprintf(what + k, sizeof what - (size_t)k, fmt, again);
     va_end(again);
     // A failed allocation (malloc, realloc, VirtualAlloc) means the commit limit was reached: this line tells a leak of
     // ours (process private bytes near the limit) from a machine short of page file.

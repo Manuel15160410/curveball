@@ -20,6 +20,7 @@
 #include "cfg.h"
 #include "flight.h"
 #include "fs.h"
+#include "freeze.h"
 #include "gfx.h"
 #include "gfx_wsys.h"
 #include "nvn_api.h"
@@ -71,8 +72,15 @@ void gfx_window_focus_changed(int in) {
     plat_inc32(&g_focus_msgs);
     struct tm t;
     plat_local_time(&t);
-    rt_log("gfx: window %s the focus at %04d-%02d-%02d %02d:%02d:%02d local time", in ? "gained" : "lost",
-           t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec);
+    // curveball: and whether the game was still drawing. Players report "it loses the focus and freezes", but the focus
+    // may go because the game had already stopped: an error message takes it, or the player presses Alt+Tab to get out.
+    char was[160] = "";
+    uint64_t last = __atomic_load_n(&gfx_last_present_ns, __ATOMIC_RELAXED), now = kern_now_ns();
+    if (rt_dying) snprintf(was, sizeof was, "; the game had already stopped (the FATAL line above): its error message has the focus");
+    else if (last) snprintf(was, sizeof was, "; last frame %.1f s ago%s", now > last ? (now - last) / 1e9 : 0.0,
+                            now > last + 3000000000ull ? ": the game had already stopped drawing" : "");
+    rt_log("gfx: window %s the focus at %04d-%02d-%02d %02d:%02d:%02d local time%s", in ? "gained" : "lost",
+           t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, was);
 }
 
 // The window was closed: the process ends with it, as in MNG, once a save Commit still running in the background is
@@ -297,6 +305,10 @@ static void flip_locked(void) {
     vk_queue_unlock();
     vk_device_fault_report(r);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) plat_xchg32(&g_dirty, 1);
+    else if (r != VK_SUCCESS) {   // curveball: said nothing, and the picture stood still
+        static int said;
+        if (said++ < 5) rt_log("gfx: vkQueuePresentKHR failed (%d)", (int)r);
+    }
 }
 
 static void free_capture(void) {
@@ -627,7 +639,11 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
         r = vkAcquireNextImageKHR(c->device, g_sc, 1000000000ull, g_acquire[slot], VK_NULL_HANDLE, &idx);
     }
     vk_device_fault_report(r);
-    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) goto out;     // lost, not ready: skip the frame
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) {   // lost, not ready: skip the frame
+        static int said;   // curveball
+        if (said++ < 5) rt_log("gfx: vkAcquireNextImageKHR failed (%d): frame skipped", (int)r);
+        goto out;
+    }
     if (r == VK_SUBOPTIMAL_KHR) plat_xchg32(&g_dirty, 1);
     vkResetFences(c->device, 1, &g_fence[slot]);
     if (g_sc_hdr) vk_hdr_metadata(g_sc, 0);   // a changed peak or white goes to the display

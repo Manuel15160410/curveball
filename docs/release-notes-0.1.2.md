@@ -57,6 +57,7 @@ Reúne todos los cambios hechos desde la 0.1.1: menos tirones, sonido que no se 
 
 - **Cierre al usar fechas anteriores a 1970 o vacías.** No se sabe si el juego llega a usarlas.
 - **DLSS:** cambiar de modelo durante la partida podía provocar un fallo gráfico.
+- **El mensaje de error dice qué pasó** cuando la tarjeta gráfica deja de responder, en lugar de solo un código.
 
 ### Imagen (PR #8)
 
@@ -110,9 +111,11 @@ Requisitos en Windows: procesador con AVX2, gráfica con Vulkan 1.3, 16 GB de RA
 
 ## Problemas conocidos
 
-- **El juego puede congelarse al perder el foco la ventana** (Alt+Tab) en Road to the Show o Franchise. **No está
-  corregido:** la causa sigue sin conocerse. Esta versión anota más datos para encontrarla (PR #7); si te pasa, copia
-  `mlb.log` antes de volver a abrir el juego.
+- **"El juego pierde el foco y se congela"** al entrar en Road to the Show o Franchise. En el registro de un jugador el foco
+  se perdió **después** de fallar la tarjeta gráfica: lo tomó el mensaje de error. En el de otro el juego dejó de dibujar sin
+  ningún error, y la causa sigue sin conocerse. Los arreglos de texturas comprimidas de esta versión tocan lo último que
+  hacía el juego en los dos casos, pero **no está confirmado que lo resuelvan**. Si te pasa, **espera 15 segundos** antes de
+  cerrar el juego (así anota qué estaba esperando) y copia `mlb.log` antes de volver a abrirlo.
 - Algunas imágenes y luces siguen mal o faltan.
 - En equipos muy lentos el sonido aún puede cortarse en las escenas más pesadas.
 - El instalador solo acepta NSP (ni XCI ni NSZ).

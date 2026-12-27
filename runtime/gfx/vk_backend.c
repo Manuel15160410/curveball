@@ -23,6 +23,7 @@
 
 #include "cfg.h"
 #include "flight.h"
+#include "freeze.h"
 #include "gfx.h"
 #include "host.h"
 #include "nvn_api.h"
@@ -312,6 +313,24 @@ void gfx_fence_story(uint64_t v, uint64_t t0, char *b, size_t n) {
                  (unsigned long long)vk_sync_fence_done(), q, busy);
 }
 
+// curveball: freeze.c. No lock is waited for: the thread that holds it may be the one that hangs.
+void gfx_freeze_log(void) {
+    VkCtx *c = vk_ctx();
+    uint64_t gpu = 0;
+    if (c && c->device && c->timeline) vkGetSemaphoreCounterValue(c->device, c->timeline, &gpu);
+    rt_log("freeze: GPU timeline at %llu, handled %llu, submitted %llu", (unsigned long long)gpu,
+           (unsigned long long)vk_sync_fence_done(), (unsigned long long)vk_sync_issued());
+    if (plat_mutex_trylock(&rl)) {
+        rt_log("freeze: replay queue: %d waiting, replay %s; presents queued %llu, replayed %llu", rq_n,
+               r_busy ? "busy" : "idle", (unsigned long long)r_presents_queued, (unsigned long long)r_presents_done);
+        plat_mutex_unlock(&rl);
+    } else rt_log("freeze: replay queue: locked");
+    if (plat_mutex_trylock(&pl)) {
+        rt_log("freeze: present thread: %s, %s", busy ? "busy" : "idle", pending ? "one present waiting" : "none waiting");
+        plat_mutex_unlock(&pl);
+    } else rt_log("freeze: present thread: locked");
+}
+
 static void wait_counted(int why, uint64_t t0) {   // rl held
     uint64_t d = kern_now_ns() - t0;
     dr_waits[why]++, dr_twaits[why]++;
@@ -408,6 +427,7 @@ void gfx_exit_log(void) {
 
 static void vk_be_present(const tex_t *t, const int crop[4], uint64_t at_ns) {
     vk_sync_start();
+    __atomic_store_n(&gfx_last_present_ns, kern_now_ns(), __ATOMIC_RELAXED);   // curveball: the focus lines (gfx_present.c)
     if (!gfx_replay_async()) {
         uint64_t frame = __atomic_add_fetch(&gfx_counters.frames, 1, __ATOMIC_RELAXED);
         perf_present(frame);   // before vk_exec_frame_log, which resets the frame's exec counts the flight recorder reads

@@ -412,3 +412,57 @@ void prof_sampler_frame(uint64_t frame, uint64_t now, uint64_t d) {
         InterlockedExchange64(&dump_hi, (LONG64)now);
     }
 }
+
+// curveball: gfx/freeze.c, once per freeze: where every thread of the process stands, as "mlb+0x..." chains for
+// llvm-symbolizer (AGENTS.md, "Logs and crash reports"). As the sampler does it: a thread is stopped only while its
+// registers and stack are copied, with no lock taken and nothing allocated meanwhile. Not while the sampler runs, whose
+// buffers these are.
+void prof_stacks_log(void) {
+    if (out_path) return;
+    static struct { uintptr_t lo, hi; char name[40]; } mod[256];
+    static HMODULE mods[256];
+    DWORD need = 0;
+    int nm = 0;
+    if (EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need))   // before any thread is stopped
+        for (DWORD i = 0; i < need / sizeof(HMODULE) && i < 256; i++) {
+            MODULEINFO mi;
+            if (!GetModuleInformation(GetCurrentProcess(), mods[i], &mi, sizeof mi)) continue;
+            mod[nm].lo = (uintptr_t)mi.lpBaseOfDll, mod[nm].hi = mod[nm].lo + mi.SizeOfImage;
+            if (!i) snprintf(mod[nm].name, sizeof mod[nm].name, "mlb");
+            else if (!GetModuleBaseNameA(GetCurrentProcess(), mods[i], mod[nm].name, sizeof mod[nm].name)) mod[nm].name[0] = 0;
+            nm++;
+        }
+    static CONTEXT ctx __attribute__((aligned(16)));
+    refresh_threads(GetCurrentThreadId());
+    for (int i = 0; i < n_threads; i++) {
+        ThreadSlot *t = &threads[i];
+        ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+        if (SuspendThread(t->h) == (DWORD)-1) continue;
+        BOOL ok = GetThreadContext(t->h, &ctx);
+        size_t n = 0;
+        MEMORY_BASIC_INFORMATION mb;
+        if (ok && VirtualQuery((void *)ctx.Rsp, &mb, sizeof mb) && mb.State == MEM_COMMIT &&
+            !(mb.Protect & (PAGE_GUARD | PAGE_NOACCESS))) {
+            n = (uintptr_t)mb.BaseAddress + mb.RegionSize - ctx.Rsp;
+            if (n > STK_COPY) n = STK_COPY;
+            memcpy(stk_buf, (void *)ctx.Rsp, n);
+        }
+        ResumeThread(t->h);
+        if (!ok) continue;
+        uint64_t rip[PROF_DEPTH] = {ctx.Rip};
+        uint32_t d = n ? unwind_copy(&ctx, ctx.Rsp, n, rip) : 1;
+        if (!d) d = 1;
+        char line[1400];
+        int at = snprintf(line, sizeof line, "%s", t->tid == main_tid ? " main" : t->tid == replay_tid ? " replay" :
+                                                   t->tid == render_tid ? " render" : "");
+        for (uint32_t k = 0; k < d && at < (int)sizeof line - 80; k++) {
+            int m = 0;
+            while (m < nm && (rip[k] < mod[m].lo || rip[k] >= mod[m].hi)) m++;
+            at += snprintf(line + at, sizeof line - (size_t)at, "%s%s+%#llx", k ? " < " : ": ", m < nm ? mod[m].name : "?",
+                           (unsigned long long)(m < nm ? rip[k] - mod[m].lo : rip[k]));
+        }
+        rt_log("freeze: host thread %lu%s", t->tid, line);
+    }
+    for (int i = 0; i < n_threads; i++) CloseHandle(threads[i].h);
+    n_threads = 0;
+}

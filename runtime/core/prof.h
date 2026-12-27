@@ -10,4 +10,5 @@ extern volatile uint32_t prof_replay_tid;   // the asynchronous replay (perf_rep
 // The sampler; perf.c's weak versions do nothing.
 int prof_sampler_start(void);               // MLB_SAMPLER: starts sampling; 1 when it runs
 void prof_sampler_write(void);              // writes the profile once (prof_write)
+void prof_stacks_log(void);                 // curveball: every thread's call chain now, to the log (gfx/freeze.c)
 void prof_sampler_frame(uint64_t frame, uint64_t now, uint64_t d);   // every present; d: the interval, 0 on the first
