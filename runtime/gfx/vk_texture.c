@@ -797,7 +797,9 @@ static void sweep_pressure(void) {   // tex_lock held
         const char *s = cfg_get("TOTK_TEX_VRAM_PRESSURE");
         vram_pressure = s && *s ? atoi(s) : 90;
         if (vram_pressure < 0 || vram_pressure > 100) vram_pressure = 90;
-        rt_log("vk: released textures under VRAM pressure: %s%d%%", vram_pressure ? "dropped above " : "off", vram_pressure);
+        // curveball: a setting, said once at the start; it read like an event ("dropped above 90%") in a player's report
+        if (vram_pressure) rt_log("vk: setting: textures the game released are freed only when VRAM use passes %d%% of the budget", vram_pressure);
+        else rt_log("vk: setting: textures the game released are kept whatever the VRAM use (TOTK_TEX_VRAM_PRESSURE=0)");
     }
     if (!vram_pressure || !rel_head || submit_epoch & 7) return;   // the budget query every 8 submits
     uint64_t used, budget;
@@ -805,6 +807,12 @@ static void sweep_pressure(void) {   // tex_lock held
     if (!vk_mem_vram(&used, &budget, &exact)) return;
     uint64_t line = budget / 100 * (uint64_t)vram_pressure;
     if (used <= line) return;
+    static int told;   // curveball: the event itself was only in MLB_TRACE=perf logs
+    if (!told) {
+        told = 1;
+        rt_log("vk: VRAM pressure: %.0f of %.0f MiB in use, above %d%%: released textures are being freed from here on (said once)",
+               used / 1048576.0, budget / 1048576.0, vram_pressure);
+    }
     int dropped = 0;
     uint64_t need = used - line, freed = drop_overwritten(need, &dropped);
     for (Tex *e = rel_head, *next; e && freed < need && dropped < PRESSURE_STEP && coarse_ms - e->rel_ms >= CLEAN_AGE_MS; e = next) {
