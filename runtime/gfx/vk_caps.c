@@ -103,7 +103,8 @@ void vk_caps_init(VkCtx *c) {
     VkPhysicalDeviceProvokingVertexFeaturesEXT pvf = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROVOKING_VERTEX_FEATURES_EXT};
     VkPhysicalDeviceVulkan13Features f13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
                                             .pNext = c->has_provoking_vertex ? &pvf : NULL};
-    VkPhysicalDeviceFeatures2 f2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f13};
+    VkPhysicalDeviceVulkan12Features f12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &f13};
+    VkPhysicalDeviceFeatures2 f2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12};
     vkGetPhysicalDeviceFeatures2(c->phys, &f2);
     uint32_t ne = 0;
     vkEnumerateDeviceExtensionProperties(c->phys, NULL, &ne, NULL);
@@ -144,7 +145,13 @@ void vk_caps_init(VkCtx *c) {
     // A register read before any write is an undefined load in SPIR-V, and Mesa folds undefined values freely, so on
     // Mesa function-local variables start at 0 (docs/maxwell.md 3.12). TOTK_ZERO_LOCALS=1 forces it, 0 turns it off.
     uint32_t zero_locals = env_u32("TOTK_ZERO_LOCALS", (uint32_t)vk_caps.mesa);
-    gfx_shader_set_host(vk_caps.float64, vk_caps.sbuf_align, told, gather, zero_locals != 0);
+    // curveball: MLB's crowd picks each spectator's texture from a table of 173 with an index that differs inside one draw.
+    // SPIR-V has to say so (NonUniform): without it the GPU may take one invocation's texture for its whole group
+    // (tools/gfxtest shows it). Every device feature is enabled (vk_device.c), so support is all it takes.
+    // TOTK_NONUNIFORM=0 leaves the mark out, to compare.
+    int nonuniform = f12.shaderSampledImageArrayNonUniformIndexing && f12.shaderStorageImageArrayNonUniformIndexing &&
+                     env_u32("TOTK_NONUNIFORM", 1);
+    gfx_shader_set_host(vk_caps.float64, vk_caps.sbuf_align, told, gather, zero_locals != 0, nonuniform);
     if (gather) rt_log("vk caps: gather coordinates biased for %u sub-texel bits (TOTK_GATHER_BIAS)", gather);
 
     char dv[32];

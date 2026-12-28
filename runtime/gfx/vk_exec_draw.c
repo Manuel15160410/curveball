@@ -216,7 +216,7 @@ static const VkPipeInfo *rs_last;        // the last lookup
 static const RsList *rs_last_l;
 
 static uint32_t c0_dim[3], c0_binst;     // the dispatch size and base instance of the draw or dispatch being bound
-static uint64_t bind_gen = 1;            // bumped by every bind op that writes ex->prog, ubo, ssbo, tex or img
+static uint64_t bind_gen = 1;            // bumped by every bind op that writes ex->prog, ubo, ssbo, tex, samp or img
 
 static void cb_done(void *arg) {   // completion thread
     CbRes *r = arg;
@@ -413,13 +413,17 @@ static const struct { VkImageType t; VkImageViewType vt; uint32_t layers; VkSamp
 
 // A 1x1 stand-in image of view type dinfo[i] in `fmt`, moved to GENERAL by the upload batch (which reaches the queue before
 // the submission that uses it). *sview is the view a storage descriptor takes (a cube becomes a 2D array).
-static void make_dummy(int i, VkFormat fmt, VkImage *image, VmaAllocation *alloc, VkImageView *view, VkImageView *sview) {
+// curveball: its texel is zero, or the 4 bytes of texel. It was left as the memory came (no clear after UNDEFINED), so a
+// texture the game had not bound read whatever the driver had there: 0xa5 on Mesa's software driver (tools/gfxtest).
+static void make_dummy(int i, VkFormat fmt, const void *texel, VkImage *image, VmaAllocation *alloc, VkImageView *view,
+                       VkImageView *sview) {
     VkCtx *c = vk_ctx();
     int ms = dinfo[i].s != VK_SAMPLE_COUNT_1_BIT;
     VkImageCreateInfo ii = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .flags = dinfo[i].f, .imageType = dinfo[i].t,
                             .format = fmt, .extent = {1, 1, 1}, .mipLevels = 1, .arrayLayers = dinfo[i].layers,
                             .samples = dinfo[i].s, .tiling = VK_IMAGE_TILING_OPTIMAL,
-                            .usage = VK_IMAGE_USAGE_SAMPLED_BIT | (ms ? 0 : VK_IMAGE_USAGE_STORAGE_BIT),
+                            .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                     (ms || texel ? 0 : VK_IMAGE_USAGE_STORAGE_BIT),
                             .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
     VmaAllocationCreateInfo ia = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
     if (vmaCreateImage(c->vma, &ii, &ia, image, alloc, NULL) != VK_SUCCESS) rt_fatal("vk: stand-in image %d failed", i);
@@ -441,6 +445,15 @@ static void make_dummy(int i, VkFormat fmt, VkImage *image, VmaAllocation *alloc
     VkCommandBuffer cb = vk_upload_begin();
     VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1, .pImageMemoryBarriers = &bar};
     vkCmdPipelineBarrier2(cb, &di);
+    if (texel) {
+        VkBuffer b;
+        uint8_t *p = vk_staging(4 * (VkDeviceSize)dinfo[i].layers, &b, NULL);
+        for (uint32_t l = 0; l < dinfo[i].layers; l++) memcpy(p + 4 * l, texel, 4);
+        VkBufferImageCopy r = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, dinfo[i].layers}, .imageExtent = {1, 1, 1}};
+        vkCmdCopyBufferToImage(cb, b, *image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+    } else {
+        vkCmdClearColorImage(cb, *image, VK_IMAGE_LAYOUT_GENERAL, &(VkClearColorValue){0}, 1, &bar.subresourceRange);
+    }
     vk_upload_end();
 }
 
@@ -464,12 +477,50 @@ static VkImageView storage_dummy(int di, int code) {
     for (int i = 0; i < 48; i++) {
         if (!SD[i].used) {
             SD[i].used = 1, SD[i].di = di, SD[i].fmt = fmt;
-            make_dummy(di, fmt, &SD[i].image, &SD[i].alloc, &SD[i].view, &SD[i].sview);
+            make_dummy(di, fmt, NULL, &SD[i].image, &SD[i].alloc, &SD[i].view, &SD[i].sview);
             return SD[i].sview;
         }
         if (SD[i].di == di && SD[i].fmt == fmt) return SD[i].sview;
     }
     return Z.img[di].sview;
+}
+
+// curveball: MLB binds its 1x1 white 2D texture (0x161e01000) where the stadium's shaders sample a cube, once per stadium
+// load (a player's log: "bound as a placeholder ... wanted view type 3"). A 2D image has no cube view, so the shader read
+// the stand-in instead of white. One texel has no direction: a cube of that texel on all six faces is the same texture.
+// Made on first use per texel, format and swizzle and kept; NULL when the texture's bytes are not in guest memory.
+static struct { uint32_t texel, swz; VkFormat fmt; VkImage image; VmaAllocation alloc; VkImageView view, sview; } CT[32];
+static int nct;
+
+static VkComponentSwizzle swz_of(uint8_t s);
+static void view_swizzle(const VkTexImage *img, const view_t *v, int hv, uint8_t sw[4]);
+static VkFormat sampled_view_format(const VkTexImage *img, const view_t *v, int hv);
+
+static VkImageView cube_of_texel(const VkTexImage *img, const view_t *v, int hv) {
+    if (img->type != VK_IMAGE_TYPE_2D || img->width != 1 || img->height != 1 || img->samples > 1 || !img->mirrored || img->gpu_owned)
+        return VK_NULL_HANDLE;
+    VkFormat fmt = sampled_view_format(img, v, hv);
+    if (fmt != VK_FORMAT_R8G8B8A8_UNORM && fmt != VK_FORMAT_R8G8B8A8_SRGB) return VK_NULL_HANDLE;
+    uint32_t texel, swz;
+    uint8_t sw[4];
+    memcpy(&texel, (const void *)(uintptr_t)img->addr, 4);   // one texel: the storage's first bytes in any layout
+    view_swizzle(img, v, hv, sw);
+    memcpy(&swz, sw, 4);
+    for (int i = 0; i < nct; i++)
+        if (CT[i].texel == texel && CT[i].swz == swz && CT[i].fmt == fmt) return CT[i].view;
+    if (nct == (int)(sizeof CT / sizeof *CT)) return VK_NULL_HANDLE;
+    typeof(CT[0]) *c = &CT[nct++];
+    c->texel = texel, c->swz = swz, c->fmt = fmt;
+    make_dummy(DV_CUBE, fmt, &texel, &c->image, &c->alloc, &c->view, &c->sview);
+    VkImageViewCreateInfo vi = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = c->image,
+                                .viewType = VK_IMAGE_VIEW_TYPE_CUBE, .format = fmt,
+                                .components = {swz_of(sw[0]), swz_of(sw[1]), swz_of(sw[2]), swz_of(sw[3])},
+                                .subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 6}};
+    vkDestroyImageView(vk_ctx()->device, c->view, NULL);
+    if (vkCreateImageView(vk_ctx()->device, &vi, NULL, &c->view) != VK_SUCCESS) rt_fatal("vk: stand-in view failed");
+    rt_log("vk_exec: 1x1 texture %#llx (texel %08x) sampled as a cube: a cube of that texel is bound",
+           (unsigned long long)img->addr, texel);
+    return c->view;
 }
 
 static void dummies_init(void) {
@@ -496,7 +547,7 @@ static void dummies_init(void) {
     Z.samp_shadow = vk_sampler_for(&sp);
 
     for (int i = 0; i < DV_COUNT; i++)
-        make_dummy(i, VK_FORMAT_R8G8B8A8_UNORM, &Z.img[i].image, &Z.img[i].alloc, &Z.img[i].view, &Z.img[i].sview);
+        make_dummy(i, VK_FORMAT_R8G8B8A8_UNORM, NULL, &Z.img[i].image, &Z.img[i].alloc, &Z.img[i].view, &Z.img[i].sview);
     Z.ready = 1;
 }
 
@@ -519,6 +570,12 @@ void vk_exec_draw_shutdown(void) {
         vmaDestroyImage(c->vma, SD[i].image, SD[i].alloc);
     }
     memset(SD, 0, sizeof SD);
+    for (int i = 0; i < nct; i++) {
+        vkDestroyImageView(c->device, CT[i].sview, NULL);
+        vkDestroyImageView(c->device, CT[i].view, NULL);
+        vmaDestroyImage(c->vma, CT[i].image, CT[i].alloc);
+    }
+    memset(CT, 0, sizeof CT), nct = 0;
     nvn_hm_clear(&rs_lists, free);
     rs_last = NULL, rs_last_l = NULL;
     for (int i = 0; i < nspare_pool; i++) vkDestroyDescriptorPool(c->device, spare_pool[i], NULL);
@@ -630,6 +687,17 @@ static VkFormat sampled_view_format(const VkTexImage *img, const view_t *v, int 
     return b.vk != img->format && b.vk == srgb_twin(img->format) ? b.vk : img->format;
 }
 
+// MNG nvn_mtl.m tex_swizzle_sel: view selectors replace the texture's, then the format remap
+static void view_swizzle(const VkTexImage *img, const view_t *v, int hv, uint8_t sw[4]) {
+    memcpy(sw, hv && v->set_swizzle ? v->swz : img->swz, 4);
+    if (img->alpha_one || img->chan[0])
+        for (int i = 0; i < 4; i++) {
+            if (img->alpha_one && sw[i] == NVN_TEXTURE_SWIZZLE_A) sw[i] = NVN_TEXTURE_SWIZZLE_ONE;
+            else if (img->chan[0] && sw[i] >= NVN_TEXTURE_SWIZZLE_R && sw[i] <= NVN_TEXTURE_SWIZZLE_A)
+                sw[i] = img->chan[sw[i] - NVN_TEXTURE_SWIZZLE_R];
+        }
+}
+
 static VkImageView get_view(VkExec *ex, const VkTexImage *img, const view_t *v, int hv, uint16_t rtype, int storage) {
     VkImageViewType vt = res_view_type(rtype);
     int ms = (rtype & 0x200) != 0;
@@ -668,15 +736,7 @@ static VkImageView get_view(VkExec *ex, const VkTexImage *img, const view_t *v, 
     if (storage && cube) vt = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
     uint32_t aspect = vk_exec_view_aspect(img, v, hv);
     uint8_t sw[4] = {NVN_TEXTURE_SWIZZLE_R, NVN_TEXTURE_SWIZZLE_G, NVN_TEXTURE_SWIZZLE_B, NVN_TEXTURE_SWIZZLE_A};
-    if (!storage) {   // MNG nvn_mtl.m tex_swizzle_sel: view selectors replace the texture's, then the format remap
-        memcpy(sw, hv && v->set_swizzle ? v->swz : img->swz, 4);
-        if (img->alpha_one || img->chan[0])
-            for (int i = 0; i < 4; i++) {
-                if (img->alpha_one && sw[i] == NVN_TEXTURE_SWIZZLE_A) sw[i] = NVN_TEXTURE_SWIZZLE_ONE;
-                else if (img->chan[0] && sw[i] >= NVN_TEXTURE_SWIZZLE_R && sw[i] <= NVN_TEXTURE_SWIZZLE_A)
-                    sw[i] = img->chan[sw[i] - NVN_TEXTURE_SWIZZLE_R];
-            }
-    }
+    if (!storage) view_swizzle(img, v, hv, sw);
     uint32_t swz = (uint32_t)sw[0] | (uint32_t)sw[1] << 8 | (uint32_t)sw[2] << 16 | (uint32_t)sw[3] << 24;
     VkFormat vf = storage ? img->format : sampled_view_format(img, v, hv);
     ViewKey k = {img->image, vf, vt, aspect, l0, nl, y0, ny, swz};
@@ -1906,6 +1966,7 @@ static void tex_info_full(VkExec *ex, const GfxShaderRes *r, uint64_t h, int sto
         int hv;
         const VkTexImage *img = vk_texture_by_id_locked((int)(h & 0xfffff), &v, &hv);
         if (img) view = get_view(ex, img, &v, hv, r->type, storage), *image = img->image;
+        if (img && !view && !storage && res_view_type(r->type) == VK_IMAGE_VIEW_TYPE_CUBE) view = cube_of_texel(img, &v, hv);
         if (img && storage) vk_texture_storage_bound_locked(img, (r->flags & 4) != 0);   // 4: image store
         if (img && storage && (r->flags & 4) && vk_watch_hit(img->addr, 1))
             watch_dispatch = 1, rt_log("watch:   storage view b%d: base level %u of %u", (int)r->binding,
@@ -2873,6 +2934,8 @@ static int pipe_memo_on(void) {
 static int aa_composite(VkExec *ex, const GfxShader *fs) {
     enum { N = 1024 };
     static struct { const GfxShader *fs; int8_t yes; } memo[N];
+    static const GfxShader *logged[32];   // the log fires once per shader, not once per frame (fastball: 7655 lines in 4 min)
+    static int logged_n;
     static uint32_t want[8] = {0xdaf10a59u, 0x1d3e4d6bu};
     static int nwant = -1;
     unsigned i = (unsigned)((uintptr_t)fs * 0x9E3779B97F4A7C15ull >> 54);
@@ -2894,7 +2957,12 @@ static int aa_composite(VkExec *ex, const GfxShader *fs) {
         for (int k = 0; k < nwant; k++) yes |= want[k] == h;
     }
     memo[i].fs = fs, memo[i].yes = (int8_t)yes;
-    if (yes) rt_log("vk_aa: composite draw found (fs %08x): the 3D scene it reads is smoothed first", h);
+    if (yes) {
+        int seen = 0;
+        for (int j = 0; j < logged_n; j++)
+            if (logged[j] == fs) { seen = 1; break; }
+        if (!seen && logged_n < 32) { logged[logged_n++] = fs; rt_log("vk_aa: composite draw found (fs %08x): the 3D scene it reads is smoothed first", h); }
+    }
     return yes;
 }
 
@@ -4997,6 +5065,8 @@ static void op_dispatch_ind(VkExec *ex, const p_dispatch_ind *d) {
     VkPipeline p = vk_pipeline_compute(cs, &info);
     if (!p || !info) return warn_once(W_PIPELINE, "a compute pipeline could not be created: dispatches with it are skipped");
     vk_exec_barrier(ex);
+    // curveball: as op_dispatch: a cube over an array written before (by the pass that just ended too) takes its content
+    if (vk_texture_cube_pending()) vk_texture_cube_flush();
     VK_MEM_USE(ip);
     bind_pipeline(ex, VK_PIPELINE_BIND_POINT_COMPUTE, p);
     c0_dim[0] = c0_dim[1] = c0_dim[2] = 0;
@@ -5571,6 +5641,9 @@ void vk_exec_op_draw(VkExec *ex, uint32_t op, const void *payload) {
     case OP_BIND_SAMP: {
         const p_bind_handles *b = payload;
         bind_handles(b->stage >= 0 && b->stage < 6 ? ex->samp[b->stage] : NULL, 128, b);
+        // curveball: the descriptor build reads the separate sampler words (res_tex_handle, rs_list): without this a draw
+        // after a sampler bind alone kept the descriptors of the draw before it, with the old sampler (bind_sig)
+        bind_gen++;
         break;
     }
     case OP_BIND_IMG: {

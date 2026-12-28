@@ -1592,6 +1592,36 @@ int kern_thread_state(uint32_t h) {
     return r;
 }
 
+// curveball: gfx/freeze.c. Gives up on the kernel's lock after 100 ms: the lock may be what hangs.
+void kern_freeze_log(void) {
+    static const char *const waits[] = {"no wait", "a lock", "a condition variable", "an address", "an event"};
+    int got = 0;
+    for (int i = 0; i < 50 && !(got = plat_mutex_trylock(&G)); i++) plat_sleep_ms(2);
+    if (!got) {
+        rt_log("freeze: the kernel's lock is held: no thread list");
+        return;
+    }
+    static struct { uint32_t h, tid; int prio, core, wk, dep, main; uint64_t obj, pc, lr, entry; } r[96];
+    int n = 0;
+    for (RtThread *t = g_all; t && n < 96; t = t->all) {
+        if (t->exited || !t->started) continue;
+        Cpu *c = t->cur ? t->cur : t->cpu;
+        r[n].h = t->handle, r[n].tid = t->tid, r[n].prio = t->prio, r[n].core = t->cur_core, r[n].main = t->is_main;
+        r[n].wk = t->wkind, r[n].obj = t->waddr, r[n].dep = t->host_depth, r[n].entry = t->entry;
+        r[n].pc = c ? c->pc : 0, r[n].lr = c ? c->x[30] : 0;
+        n++;
+    }
+    unlock();
+    for (int i = 0; i < n; i++) {
+        char e[96], p[96], l[96];
+        rt_log("freeze: game thread %#x%s (host %u) p%d %s, waits on %s %#llx; pc %s, lr %s, entry %s", r[i].h,
+               r[i].main ? " main" : "", r[i].tid, r[i].prio, r[i].core >= 0 ? "on a core" : "off its core",
+               r[i].wk >= 0 && r[i].wk < 5 ? waits[r[i].wk] : "?", (unsigned long long)r[i].obj,
+               ldr_describe(r[i].pc, p, sizeof p), ldr_describe(r[i].lr, l, sizeof l),
+               ldr_describe(r[i].entry, e, sizeof e));
+    }
+}
+
 // fastball (diagnostic, MLB heap census): the threads whose stack top lies in (lo, hi], described into out.
 int kern_threads_with_stack_in(uint64_t lo, uint64_t hi, char *out, int n) {
     int found = 0, len = 0;

@@ -159,6 +159,16 @@ jobs:
           test -f work/xlate/totk_xlate.id || { echo "missing: work/xlate/totk_xlate.id"; exit 1; }
           echo "linux-x64 translator and its identity built"
 
+      # curveball: the graphics back end, the sound queue and the saves, without a graphics card or game files
+      - name: Runtime tests (tools/gfxtest, tools/audiotest/ringtest, tools/savetest)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
+          python -I tools/fetch_deps.py
+          sh tools/gfxtest/run.sh
+          sh tools/audiotest/ringtest.sh
+          sh tools/savetest/run.sh
+
   checks-linux-syntax:
     runs-on: ubuntu-latest
     steps:
@@ -245,3 +255,11 @@ jobs:
         run: |
           if (-not (Test-Path "work/xlate/totk_xlate.exe")) { throw "Missing work/xlate/totk_xlate.exe" }
           if (-not (Test-Path "work/xlate/totk_xlate.id")) { throw "Missing work/xlate/totk_xlate.id" }
+
+      # curveball: the release needs this program built on Windows (NativeAOT does not cross-compile)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: totk_xlate-windows
+          path: |
+            work/xlate/totk_xlate.exe
+            work/xlate/totk_xlate.id

@@ -32,7 +32,8 @@
 #define AUDOUT_CHANNELS 2
 #define AUDOUT_MAX_SESSIONS 8
 #define AUDOUT_MAX_BUFFERS 32                 // the SDK's own queue limit (AudioCore::BufferCount)
-#define AUDOUT_RING_FRAMES 65536              // stereo frames of output queued ahead, about 1.36 s: long stalls (shader hitches, heavy scenes on slower CPUs) no longer drain the queue into audible dropouts (fastball issue #37)
+#define AUDOUT_RING_FRAMES 65536              // stereo frames, about 1.36 s: room for the game's buffers and the cushion below
+#define AUDOUT_CUSHION_MS 40                  // sound kept ahead of the game's own buffers; TOTK_AUDIO_PREFILL_MS (0..500) sets it
 #define AUDOUT_MAX_FRAME 1024                 // frames converted per callback step
 #define AUDOUT_SAMPLE_FORMAT_PCM16 1u
 #define AUDOUT_STATE_STARTED 0u
@@ -53,6 +54,7 @@ static struct {
     float ring[AUDOUT_RING_FRAMES * 2];
     _Atomic uint64_t played, queued;
     PlatMutex push;
+    uint64_t cushion;   // frames, see given_back_to
     volatile int64_t overruns;
     volatile int64_t underruns, missing;   // fastball: pulls the ring could not fill, and the frames short
     volatile int64_t appends, releases, zero_releases;
@@ -85,6 +87,26 @@ static AudoutOut *g_sessions[AUDOUT_MAX_SESSIONS];
 static PlatMutex g_sessions_lock = PLAT_MUTEX_INIT;
 static volatile int32_t g_sessions_live;
 
+// curveball: up to which frame the game's buffers count as played. MLB keeps 8 buffers of 256 frames, 43 ms, and mixes
+// one again each time one comes back, so that was all the sound ever queued, whatever the ring's size: a game thread late
+// by more than that in a busy scene left the sound card with nothing (0.1.2's first fix made the ring larger and raised
+// the other service's queue, audio_mixer.c, on which MLB plays nothing: neither could help). A buffer is therefore given
+// back when its sound is `cushion` frames from being played, not when it has been: the game mixes that much further ahead
+// and the ring holds it. It costs the same time in delay. tools/audiotest/ringtest.sh measures both.
+static uint64_t given_back_to(void) {
+    uint64_t to = atomic_load_explicit(&out.played, memory_order_acquire) + out.cushion;
+    uint64_t queued = atomic_load_explicit(&out.queued, memory_order_acquire);
+    return to < queued ? to : queued;
+}
+
+static uint64_t cushion_frames(void) {
+    const char *e = cfg_get("TOTK_AUDIO_PREFILL_MS");
+    char *end = NULL;
+    long ms = e && *e ? strtol(e, &end, 10) : AUDOUT_CUSHION_MS;
+    if ((end && *end) || ms < 0 || ms > 500) ms = AUDOUT_CUSHION_MS;
+    return (uint64_t)ms * AUDOUT_RATE / 1000;
+}
+
 static void session_unref(AudoutOut *o) {
     if (plat_dec32(&o->refs)) return;
     kern_handle_close(o->event);
@@ -110,7 +132,7 @@ static float host_volume(void) {
 static void notify_released(void) {
     AudoutOut *use[AUDOUT_MAX_SESSIONS];
     int n = 0;
-    uint64_t played = atomic_load_explicit(&out.played, memory_order_acquire);
+    uint64_t played = given_back_to();
     if (plat_mutex_trylock_shared(&g_sessions_lock)) {
         for (int i = 0; i < AUDOUT_MAX_SESSIONS; i++) {
             AudoutOut *o = g_sessions[i];
@@ -179,8 +201,9 @@ static void out_open(void) {
         return;
     }
     out.device_ok = 1;
-    rt_log("audout: output device '%s' opened, %d Hz stereo signed 16-bit in, float out, device period %d frames",
-           name, AUDOUT_RATE, period);
+    out.cushion = cushion_frames();
+    rt_log("audout: output device '%s' opened, %d Hz stereo signed 16-bit in, float out, device period %d frames, %d ms kept "
+           "ahead of the game's buffers", name, AUDOUT_RATE, period, (int)(out.cushion * 1000 / AUDOUT_RATE));
 }
 
 // Converts and queues guest PCM (signed 16-bit interleaved) and returns the frame counter at which it has been played.
@@ -356,6 +379,20 @@ static void out_append(AudoutOut *o, const IpcRequest *rq, IpcResponse *rs) {
                (unsigned long long)offset, (unsigned long long)frames, queued, o->volume, audio_device_volume() * host_volume());
     }
     plat_inc64(&out.appends);
+    // curveball: dropouts in every log, at most a line a minute: they were counted for MLB_TRACE=audio only, so a player's
+    // report of cut sound came without them
+    static uint64_t said_ns;
+    static int64_t said_n, said_missing;
+    int64_t dry = plat_xadd64(&out.underruns, 0);
+    if (dry != said_n) {
+        uint64_t now = kern_now_ns();
+        if (!said_ns || now - said_ns >= 60000000000ull) {
+            int64_t missing = plat_xadd64(&out.missing, 0);
+            rt_log("audout: the sound card found nothing to play %lld times since the last such line (%.0f ms of silence)",
+                   (long long)(dry - said_n), (missing - said_missing) * 1000.0 / AUDOUT_RATE);
+            said_ns = now, said_n = dry, said_missing = missing;
+        }
+    }
     if ((rt_trace & RT_TRACE_AUDIO) && out.level_count >= (uint64_t)AUDOUT_RATE * 5) {   // one line per 5 s queued
         uint64_t played = atomic_load_explicit(&out.played, memory_order_acquire);
         uint64_t queued_now = atomic_load_explicit(&out.queued, memory_order_acquire);
@@ -379,7 +416,7 @@ static void out_released(AudoutOut *o, const IpcRequest *rq, IpcResponse *rs) {
     uint32_t slots = b && b->size >= 8 ? (uint32_t)(b->size / 8) : 1;
     if (slots > AUDOUT_MAX_BUFFERS) slots = AUDOUT_MAX_BUFFERS;
     uint64_t tags[AUDOUT_MAX_BUFFERS];
-    uint64_t played = atomic_load_explicit(&out.played, memory_order_acquire);
+    uint64_t played = given_back_to();
     uint32_t n = 0;
     plat_mutex_lock(&o->lock);
     while (n < slots && o->count > 0 && played >= o->q[o->head].end) {

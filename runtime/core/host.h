@@ -22,6 +22,9 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // "[
 void rt_logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void rt_vlogf(const char *fmt, va_list ap);
 void rt_log_raw(const char *p, size_t n);
+// curveball: 1 once rt_fatal or the crash reporter runs: the game is over, its error message may still be on the screen.
+extern volatile int rt_dying;
+extern const char *volatile rt_fatal_hint;      // a sentence for the player put before rt_fatal's text, NULL: none
 const char *rt_log_path(void);                  // the log file, NULL when this run writes none
 enum { RT_TRACE_SVC = 1, RT_TRACE_HOSTCALL = 2, RT_TRACE_IPC = 4, RT_TRACE_FS = 8, RT_TRACE_GFX = 16, RT_TRACE_PERF = 32,
        RT_TRACE_SCHED = 64, RT_TRACE_AUDIO = 128, RT_TRACE_PRESENT = 256 };
@@ -231,6 +234,7 @@ void kern_host_left(void *thread);                         // back at depth 0 wi
 int kern_core_diag_on(void);                               // TOTK_CORE_DIAG
 void kern_core_diag_frame(uint64_t frame, uint64_t interval_ns);   // perf_present, every present (also logs the
                                                            // asynchronous preemption counters)
+void kern_freeze_log(void);                                // gfx/freeze.c: every guest thread and what it waits on
 void kern_sched_report(uint64_t frame);                    // TOTK_TRACE=sched: per-thread time split, on present
 uint32_t kern_handle_new(int kind, void *obj);             // kind: KERN_SESSION or KERN_TMEM (ipc.c)
 void *kern_handle_get(uint32_t h, int kind);

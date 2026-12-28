@@ -39,7 +39,7 @@ How the setup and the release process work: [docs/release.md](docs/release.md).
 
 A native Linux port is in progress on the `linux`/`audit-linux` branches (not released yet): the runtime builds and
 runs with SDL3 and Vulkan, and a `Curveball-<version>-linux.zip` setup is produced by
-`tools/make_release_linux.py`. On Linux you also need: kernel 6.7+ (the write watch), glibc 2.35+, and clang, lld,
+`tools/make_release_linux.py`. On Linux you also need: kernel 6.7+ (the write watch), glibc 2.35+, and clang 18+, lld,
 ninja, python3 with tkinter, numpy and lz4 from your distribution. What is verified, and what is not (Steam Deck
 included), is in [docs/linux.md](docs/linux.md).
 

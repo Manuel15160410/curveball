@@ -1,3 +1,6 @@
+> **Sustituido:** lo que incluye Linux en la 0.1.2, ya corregido, está en `docs/release-notes-0.1.2.md`. Este borrador queda como
+> historial; sus requisitos (glibc, clang) no eran exactos.
+
 # Curveball 0.1.2 — Soporte experimental para Linux (BORRADOR — sin publicar)
 
 > Estado: **borrador**. No se publica con este commit; espera la validación en hardware Linux real (fase 2 de

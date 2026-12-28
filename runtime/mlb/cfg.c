@@ -10,6 +10,7 @@
 #endif
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -129,6 +130,7 @@ static const CfgMeta metas[] = {
     {"PASS_CRUMBS", "", "0|1", RESTART},   // vk_crumbs.c pass marks; unset: VK_AMD_buffer_marker only
     {"STATEDUMP", "0", "0|1", RESTART},    // statedump.c: F8 writes main's data and bss to the profile folder
     {"CAPTURE_KEY", "0", "0|1", RESTART},  // gfx_stubs.c: F12 captures a frame (always F9 under RenderDoc)
+    {"FREEZE_REPORT", "10", "0..600", RESTART},   // gfx/freeze.c: seconds without a frame before the log says why; 0 off
     {"HEAP_CENSUS", "0", "0|1", RESTART},  // heap.c: with TRACE=perf, the malloc heap's live blocks by kind (#17)
     {"INPUT_RECORD", "", NULL, RESTART},
 };
@@ -313,7 +315,15 @@ static int save_file(char (*keys)[64], char (*vals)[256], int n) {
     pcat(path, PSTR("mlb.cfg"));
     pcpy(tmp, path);
     pcat(tmp, PSTR(".tmp"));
-    FILE *in = pfopen(path, PSTR("r")), *out = pfopen(tmp, PSTR("w"));
+    errno = 0;
+    FILE *in = pfopen(path, PSTR("r"));
+    if (!in && errno != ENOENT) {
+        // curveball: there, but not readable now (another program holds it): written without its lines, mlb.cfg would
+        // lose every setting and comment the menu did not touch
+        rt_log("cfg: mlb.cfg cannot be read now (%s): not written", strerror(errno));
+        return 0;
+    }
+    FILE *out = pfopen(tmp, PSTR("w"));
     if (!out) {
         if (in) fclose(in);
         return 0;
@@ -345,6 +355,7 @@ static int save_file(char (*keys)[64], char (*vals)[256], int n) {
             if (l && line[l - 1] != '\n') fputc('\n', out);
         }
     }
+    int unread = in && ferror(in);   // curveball: cut short by a read error: the old file stays, as above
     if (in) fclose(in);
     int head = 0;
     for (int i = 0; i < n; i++) {
@@ -352,7 +363,7 @@ static int save_file(char (*keys)[64], char (*vals)[256], int n) {
         if (!head++) fputs("\n# --- Set in the in-game menu (F1) ----------------------------------------------\n", out);
         fprintf(out, "MLB_%s=%s\n", keys[i], vals[i]);
     }
-    int ok = !ferror(out);
+    int ok = !ferror(out) && !unread;
     ok &= fclose(out) == 0;
     if (ok) ok = preplace(tmp, path);
     if (!ok) premove(tmp);

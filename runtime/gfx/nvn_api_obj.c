@@ -300,9 +300,12 @@ static void texel_strides(const tex_t *o, const NVNcopyRegion *r, uint64_t *row,
 }
 // fastball diagnosis (black faces): ReadTexels / WriteTexels calls, the first 400 of each kind: texture storage,
 // format and size, region, and the byte sum of the texels moved.
+// curveball: only with MLB_TRACE=gfx. It ran for every player: up to 800 lines, each after summing up to 16 MiB of texels
+// on the game's thread.
 static void texels_log(const char *what, const tex_t *o, const NVNcopyRegion *r, const uint8_t *p, uint64_t row,
                        uint64_t img) {
     static volatile int32_t n[2];
+    if (!(rt_trace & RT_TRACE_GFX)) return;
     if (plat_inc32(&n[what[0] == 'W']) > 400) return;
     uint64_t bytes = img * (uint64_t)(r->depth > 0 ? r->depth : 1), sum = 0, nz = 0;
     if (bytes > (16u << 20)) bytes = 16u << 20;

@@ -32,13 +32,11 @@
 typedef __time64_t Time64;
 #define local_tm(t, tm) (_localtime64_s((tm), (t)) == 0)
 #define utc_tm(t, tm) (_gmtime64_s((tm), (t)) == 0)
-#define tm_utc _mkgmtime64
 #define tm_local _mktime64
 #else
 typedef time_t Time64;
 #define local_tm(t, tm) (localtime_r((t), (tm)) != NULL)
 #define utc_tm(t, tm) (gmtime_r((t), (tm)) != NULL)
-#define tm_utc timegm
 #define tm_local mktime
 #endif
 
@@ -146,13 +144,47 @@ static int tz_local(void) {
 
 static const char *location_name(void) { return tz_local() ? "localtime" : "UTC"; }
 
+// curveball: UTC by the calendar's own rules (days since 1970-01-01 of the proleptic Gregorian calendar), with no lower
+// end. Windows' C library converts nothing before 1970: _mkgmtime64 and _mktime64 answer -1 and _localtime64_s an
+// error. West of Greenwich time 0 itself is 1969 local time (Santiago: 31 December, 20:00), so its offset came out as
+// -1 s, and turning that date back, or any older one, stopped the whole game with "has no posix time".
+static int64_t utc_seconds(const struct tm *tm) {
+    int64_t y = (int64_t)tm->tm_year + 1900 - (tm->tm_mon < 2), era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
+    int64_t doy = (153 * (tm->tm_mon + (tm->tm_mon > 1 ? -2 : 10)) + 2) / 5 + tm->tm_mday - 1;
+    int64_t days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+    return days * 86400 + tm->tm_hour * 3600 + tm->tm_min * 60 + tm->tm_sec;
+}
+
+// The standard (winter or summer, whichever 2 January 1970 had) offset from UTC, for dates the C library does not take.
+static int32_t early_offset(void) {
+    Time64 t = 86400;
+    struct tm tm;
+    return tz_local() && local_tm(&t, &tm) ? (int32_t)(utc_seconds(&tm) - t) : 0;
+}
+
+// A time before 1970: the Gregorian calendar repeats every 400 years (146097 days, whole weeks), so the C library
+// converts the same moment that many cycles later.
+static int early_tm(int64_t t, struct tm *tm) {
+    const int64_t cycle = 146097ll * 86400;
+    int64_t n = (-t + cycle - 1) / cycle;
+    Time64 later = t + n * cycle;
+    if (!utc_tm(&later, tm)) return 0;
+    tm->tm_year -= (int)(n * 400);
+    tm->tm_isdst = 0;
+    return 1;
+}
+
 static void to_calendar(int64_t t, CalendarTime *ct, CalendarInfo *ci) {
     Time64 tt = t;
     struct tm tm;
-    int local = tz_local();
-    if (!(local ? local_tm(&tt, &tm) : utc_tm(&tt, &tm))) rt_fatal("time: cannot convert %lld", (long long)t);
-    struct tm copy = tm;
-    int32_t offset = local ? (int32_t)(tm_utc(&copy) - tt) : 0;
+    int local = tz_local(), ok;
+    int32_t offset = 0;
+    if (t < 0 && t > -60000000000ll) offset = early_offset(), ok = early_tm(t + offset, &tm);
+    else {
+        ok = local ? local_tm(&tt, &tm) : utc_tm(&tt, &tm);
+        if (ok && local) offset = (int32_t)(utc_seconds(&tm) - t);
+    }
+    if (!ok) rt_fatal("time: cannot convert %lld", (long long)t);
     *ct = (CalendarTime){(int16_t)(tm.tm_year + 1900), (int8_t)(tm.tm_mon + 1), (int8_t)tm.tm_mday, (int8_t)tm.tm_hour,
                          (int8_t)tm.tm_min, (int8_t)tm.tm_sec, 0};
     *ci = (CalendarInfo){(uint32_t)tm.tm_wday, (uint32_t)tm.tm_yday, {0}, tm.tm_isdst > 0, offset};
@@ -163,13 +195,21 @@ static void to_calendar(int64_t t, CalendarTime *ct, CalendarInfo *ci) {
     else snprintf(ci->tz_name, sizeof ci->tz_name, "%c%02d", m < 0 ? '-' : '+', am / 60);
 }
 
-static int64_t from_calendar(const CalendarTime *ct) {
+// 1 with the time in *out; 0 for a date that is none (curveball: it stopped the game; the caller answers "no time").
+static int from_calendar(const CalendarTime *ct, int64_t *out) {
+    static const int8_t days[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (ct->month < 1 || ct->month > 12 || ct->day < 1 || ct->day > days[ct->month - 1] || ct->hour < 0 ||
+        ct->hour > 23 || ct->minute < 0 || ct->minute > 59 || ct->second < 0 || ct->second > 60) {
+        static int said;
+        if (!said++) rt_log("time: %d-%d-%d %d:%d:%d is no date: no time for it (logged once)", ct->year, ct->month,
+                            ct->day, ct->hour, ct->minute, ct->second);
+        return 0;
+    }
     struct tm tm = {.tm_year = ct->year - 1900, .tm_mon = ct->month - 1, .tm_mday = ct->day, .tm_hour = ct->hour,
                     .tm_min = ct->minute, .tm_sec = ct->second, .tm_isdst = -1};
-    Time64 t = tz_local() ? tm_local(&tm) : tm_utc(&tm);
-    if (t == -1) rt_fatal("time: calendar %d-%d-%d %d:%d:%d has no posix time", ct->year, ct->month, ct->day, ct->hour,
-                          ct->minute, ct->second);
-    return t;
+    int64_t utc = utc_seconds(&tm), early = utc - early_offset();
+    *out = !tz_local() ? utc : early < 0 || ct->year < 1970 ? early : (int64_t)tm_local(&tm);
+    return 1;
 }
 
 static void time_zone(IpcSession *s, const IpcRequest *rq, IpcResponse *rs) {
@@ -210,22 +250,22 @@ static void time_zone(IpcSession *s, const IpcRequest *rq, IpcResponse *rs) {
     case 201: {   // ToPosixTime(CalendarTime, buffer 0x15: TimeZoneRule) -> u32 count, buffer 0xA: s64[]
         CalendarTime ct;
         memcpy(&ct, ipc_arg(rq, 0, sizeof ct), sizeof ct);
-        int64_t t = from_calendar(&ct);
+        int64_t t = 0;
+        uint32_t n = (uint32_t)from_calendar(&ct, &t);
         if (!rq->nc || rq->c[0].size < sizeof t) rt_fatal("time: ToPosixTime without an output buffer");
         memcpy(ipc_guest(rq->c[0].addr, sizeof t), &t, sizeof t);
         rs->xout[rs->nxout++] = (IpcBuffer){rq->c[0].addr, sizeof t, 0};
-        uint32_t n = 1;
         IPC_OUT(rs, n);
         return;
     }
     case 202: {   // ToPosixTimeWithMyRule(CalendarTime) -> u32 count, buffer 0xA: s64[]
         CalendarTime ct;
         memcpy(&ct, ipc_arg(rq, 0, sizeof ct), sizeof ct);
-        int64_t t = from_calendar(&ct);
+        int64_t t = 0;
+        uint32_t n = (uint32_t)from_calendar(&ct, &t);
         if (!rq->nc || rq->c[0].size < sizeof t) rt_fatal("time: ToPosixTimeWithMyRule without an output buffer");
         memcpy(ipc_guest(rq->c[0].addr, sizeof t), &t, sizeof t);
         rs->xout[rs->nxout++] = (IpcBuffer){rq->c[0].addr, sizeof t, 0};
-        uint32_t n = 1;
         IPC_OUT(rs, n);
         return;
     }

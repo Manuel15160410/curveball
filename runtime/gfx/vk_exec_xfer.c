@@ -582,12 +582,14 @@ typedef struct {
 } Sub;
 
 // Resolves tex, its view and a copy region to image coordinates. 0 (warned) when the copy cannot be replayed.
-static int sub_resolve(const tex_t *t, const view_t *v, int has_v, const NVNcopyRegion *r, int defaults_to_level,
-                       Sub *s) {
+// curveball: packed_ds: a depth-stencil texture is taken too, with both aspects, whatever VkFormat stands in for it
+// (D24S8 is always D32S8 here): image to image copies and clears never see its bytes. Refused for all, every
+// nvnCommandBufferClearTexture and CopyTextureToTexture of one was left out. A buffer copy still is: its bytes differ.
+static int sub_resolve(const tex_t *t, const view_t *v, int has_v, const NVNcopyRegion *r, int packed_ds, Sub *s) {
     memset(s, 0, sizeof *s);
     if (!t) return 0;
     TexVkFormat f;
-    if (!tex_vk_format(t->d.format, &f) || f.vk != f.ideal || f.expand_rgb || f.astc_bw) {
+    if (!tex_vk_format(t->d.format, &f) || (f.vk != f.ideal && !(packed_ds && f.depth)) || f.expand_rgb || f.astc_bw) {
         warn_once(W_FORMAT, "copy of format %#x texture (decoded or expanded on upload): skipped", t->d.format);
         return 0;
     }
@@ -599,7 +601,7 @@ static int sub_resolve(const tex_t *t, const view_t *v, int has_v, const NVNcopy
     }
     const VkTexImage *img = s->img;
     if (img->aspect & VK_IMAGE_ASPECT_COLOR_BIT) s->aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    else if (img->aspect == VK_IMAGE_ASPECT_DEPTH_BIT) s->aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+    else if (img->aspect == VK_IMAGE_ASPECT_DEPTH_BIT || packed_ds) s->aspect = img->aspect;
     else {
         warn_once(W_FORMAT, "copy of depth-stencil format %#x texture: skipped", t->d.format);
         return 0;
@@ -610,8 +612,8 @@ static int sub_resolve(const tex_t *t, const view_t *v, int has_v, const NVNcopy
     int k = img->scale > 1 ? img->scale : 1;   // a larger shadow map: the game's region in its texels
     s->x = r->xoffset * k, s->y = r->yoffset * k, s->z = r->zoffset;
     s->nz = r->depth > 0 ? (uint32_t)r->depth : 1;
-    s->w = r->width > 0 ? (uint32_t)r->width * k : defaults_to_level ? (s->x < (int32_t)lw ? lw - (uint32_t)s->x : 0) : 0;
-    s->h = r->height > 0 ? (uint32_t)r->height * k : defaults_to_level ? (s->y < (int32_t)lh ? lh - (uint32_t)s->y : 0) : 0;
+    s->w = r->width > 0 ? (uint32_t)r->width * k : s->x < (int32_t)lw ? lw - (uint32_t)s->x : 0;   // 0: to the level's edge
+    s->h = r->height > 0 ? (uint32_t)r->height * k : s->y < (int32_t)lh ? lh - (uint32_t)s->y : 0;
     int is3d = img->type == VK_IMAGE_TYPE_3D;
     uint32_t layers = is3d ? 1 : (uint32_t)s->z + s->nz, first = is3d ? 0 : s->layer0;
     if (s->level >= img->levels || s->x < 0 || s->y < 0 || s->z < 0 || !s->w || !s->h ||
@@ -672,7 +674,7 @@ static void copy_buffer_image(VkExec *ex, const p_copy_b2t *p, int to_image) {
                dl_near > 1 ? (dl_near == 2 ? "+1" : "+2") : "", to_image ? "b2t" : "t2b", (unsigned long long)p->src,
                to_image ? "->" : "<-", (unsigned long long)(uintptr_t)p->tex->mem, (unsigned)p->tex->d.format,
                p->tex->d.width, p->tex->d.height, p->r.xoffset, p->r.yoffset, p->r.width, p->r.height);
-    if (!sub_resolve(p->tex, &p->view, p->has_view, &p->r, 1, &s)) return;
+    if (!sub_resolve(p->tex, &p->view, p->has_view, &p->r, 0, &s)) return;
     if (s.img->scale > 1) {   // the buffer holds the game's texel count, the image more
         warn_once(W_REGION, "buffer copy of a shadow map enlarged by TOTK_SHADOW_SCALE: skipped");
         return;
@@ -700,7 +702,41 @@ static void copy_buffer_image(VkExec *ex, const p_copy_b2t *p, int to_image) {
     else vk_mem_gpu_wrote(&m, size), note_gpu_write(ex, p->src, size);
 }
 
-int vk_watch_hit(uint64_t a, uint64_t n);   // vk_texture.c (fastball diagnosis)
+// How a colour format's texels are read: 0 as floats (norm, sRGB and float formats), 1 unsigned, 2 signed integers.
+// vkCmdBlitImage converts within one kind only.
+static int num_kind(VkFormat f) {
+    switch (f) {
+    case VK_FORMAT_R8_UINT: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_R16_UINT:
+    case VK_FORMAT_R16G16_UINT: case VK_FORMAT_R16G16B16A16_UINT: case VK_FORMAT_R32_UINT: case VK_FORMAT_R32G32_UINT:
+    case VK_FORMAT_R32G32B32A32_UINT: case VK_FORMAT_A2B10G10R10_UINT_PACK32:
+        return 1;
+    case VK_FORMAT_R8_SINT: case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R8G8B8A8_SINT: case VK_FORMAT_R16_SINT:
+    case VK_FORMAT_R16G16_SINT: case VK_FORMAT_R16G16B16A16_SINT: case VK_FORMAT_R32_SINT: case VK_FORMAT_R32G32_SINT:
+    case VK_FORMAT_R32G32B32A32_SINT: case VK_FORMAT_A2B10G10R10_SINT_PACK32:
+        return 2;
+    default: return 0;
+    }
+}
+
+static VkFormatFeatureFlags image_features(VkFormat f) {
+    VkFormatProperties p;
+    vkGetPhysicalDeviceFormatProperties(vk_ctx()->phys, f, &p);
+    return p.optimalTilingFeatures;
+}
+
+// curveball: a copy between two formats that only the bytes can carry: one side is block-compressed (nothing blits into
+// a compressed image), or the kinds differ (num_kind), and both sides cover the same number of blocks of the same size.
+// An encoder's R32G32B32A32_UINT block image into its BC7 texture, or BC7 linear into BC7 sRGB: as a blit the
+// destination kept its old content or took garbage.
+static int raw_blocks(const Sub *s, const Sub *d) {
+    if (s->bpb != d->bpb || s->img->samples != d->img->samples || s->aspect != VK_IMAGE_ASPECT_COLOR_BIT ||
+        d->aspect != VK_IMAGE_ASPECT_COLOR_BIT)
+        return 0;
+    if (s->bw == 1 && s->bh == 1 && d->bw == 1 && d->bh == 1 && num_kind(s->img->format) == num_kind(d->img->format)) return 0;
+    return (s->w + (uint32_t)s->bw - 1) / (uint32_t)s->bw == (d->w + (uint32_t)d->bw - 1) / (uint32_t)d->bw &&
+           (s->h + (uint32_t)s->bh - 1) / (uint32_t)s->bh == (d->h + (uint32_t)d->bh - 1) / (uint32_t)d->bh;
+}
+
 static void copy_t2t(VkExec *ex, const p_copy_t2t *p) {
     Sub s, d;
     int dl_near = vk_drawlog_near();
@@ -723,6 +759,11 @@ static void copy_t2t(VkExec *ex, const p_copy_t2t *p) {
     if (dl_near)
         rt_log("drawlog   copytex images: src %p vk fmt %d %u samples, dst %p vk fmt %d %u samples", (void *)s.img->image,
                (int)s.img->format, s.img->samples, (void *)d.img->image, (int)d.img->format, d.img->samples);
+    // curveball: as many slices as the source region has, but no more than the destination holds from its first on (the
+    // region check above ran with the destination's own depth)
+    int s3d = s.img->type == VK_IMAGE_TYPE_3D, d3d = d.img->type == VK_IMAGE_TYPE_3D;
+    uint32_t room = d3d ? max1(d.img->depth >> d.level) - (uint32_t)d.z : d.img->layers - d.layer0 - (uint32_t)d.z;
+    if (s.nz > room) s.nz = room;
     d.nz = s.nz;
     int same_size = s.w == d.w && s.h == d.h;
     int same_format = s.img->format == d.img->format;
@@ -730,35 +771,53 @@ static void copy_t2t(VkExec *ex, const p_copy_t2t *p) {
         warn_once(W_COPY, "texture copy between %u and %u samples: skipped", s.img->samples, d.img->samples);
         return;
     }
+    int resolve = s.img->samples > 1 && d.img->samples == 1, raw = !same_format && raw_blocks(&s, &d);
+    int linear = (p->flags & NVN_COPY_FLAGS_LINEAR_FILTER_BIT) && s.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
+                 !num_kind(s.img->format);   // integers have no filter
+    if (resolve && s.aspect != VK_IMAGE_ASPECT_COLOR_BIT) {   // vkCmdResolveImage takes colour only
+        warn_once(W_COPY, "resolve of a multisampled depth texture %#x by a copy: skipped", p->src->d.format);
+        return;
+    }
     if (s.aspect != d.aspect || (s.aspect != VK_IMAGE_ASPECT_COLOR_BIT && !same_format)) {
         warn_once(W_COPY, "texture copy between formats %#x and %#x: skipped", p->src->d.format, p->dst->d.format);
         return;
     }
     VkImageSubresourceLayers sl = sub_layers(&s), dl = sub_layers(&d);
+    if (!resolve && !raw && !(same_size && same_format)) {   // a blit: what Vulkan allows of it
+        VkFormatFeatureFlags fs = image_features(s.img->format), fd = image_features(d.img->format);
+        if (linear && !(fs & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT)) linear = 0;
+        if (!(fs & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(fd & VK_FORMAT_FEATURE_BLIT_DST_BIT) || s.img->samples > 1 ||
+            num_kind(s.img->format) != num_kind(d.img->format) ||
+            (s3d != d3d && (sl.layerCount > 1 || dl.layerCount > 1 || sl.baseArrayLayer || dl.baseArrayLayer))) {
+            warn_once(W_COPY, "scaled or converting texture copy, format %#x %ux%u to %#x %ux%u: not possible here, skipped",
+                      p->src->d.format, s.w, s.h, p->dst->d.format, d.w, d.h);
+            return;
+        }
+    }
     if (vk_watch_hit((uint64_t)(uintptr_t)p->src->mem, p->src->L.size) ||
         vk_watch_hit((uint64_t)(uintptr_t)p->dst->mem, p->dst->L.size))   // fastball diagnosis
         rt_log("watch: copy %#llx fmt %#x level %u layers %u+%u %d,%d %ux%u -> %#llx fmt %#x level %u layers %u+%u %d,%d "
                "%ux%u (%s%s)", (unsigned long long)(uintptr_t)p->src->mem, (unsigned)p->src->d.format, sl.mipLevel,
                sl.baseArrayLayer, sl.layerCount, s.x, s.y, s.w, s.h, (unsigned long long)(uintptr_t)p->dst->mem,
                (unsigned)p->dst->d.format, dl.mipLevel, dl.baseArrayLayer, dl.layerCount, d.x, d.y, d.w, d.h,
-               s.img->samples > 1 && d.img->samples == 1 ? "resolve" : same_size && same_format ? "copy" : "blit",
+               resolve ? "resolve" : raw || (same_size && same_format) ? "copy" : "blit",
                (p->flags & NVN_COPY_FLAGS_LINEAR_FILTER_BIT) ? ", linear" : "");
     vk_exec_pass_end(ex);
     vk_exec_barrier(ex);
-    if (s.img->samples > 1 && d.img->samples == 1) {
+    if (resolve) {
         VkImageResolve rv = {sl, sub_offset(&s), dl, sub_offset(&d), sub_extent(&s)};
         vkCmdResolveImage(ex->cb, s.img->image, VK_IMAGE_LAYOUT_GENERAL, d.img->image, VK_IMAGE_LAYOUT_GENERAL, 1, &rv);
-    } else if (same_size && same_format) {
-        VkImageCopy cp = {sl, sub_offset(&s), dl, sub_offset(&d), sub_extent(&s)};
+    } else if (raw || (same_size && same_format)) {
+        // the extent in the source's texels; between layers and a volume's slices its depth counts them (curveball: it
+        // was 1 from an array into a volume, which copies one slice)
+        VkImageCopy cp = {sl, sub_offset(&s), dl, sub_offset(&d), {s.w, s.h, s3d || d3d ? s.nz : 1}};
         vkCmdCopyImage(ex->cb, s.img->image, VK_IMAGE_LAYOUT_GENERAL, d.img->image, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
     } else {   // scaled or converting copy: nearest, or linear when asked for (colour only)
-        int is3d = s.img->type == VK_IMAGE_TYPE_3D;
         VkImageBlit bl = {.srcSubresource = sl, .dstSubresource = dl};
         bl.srcOffsets[0] = sub_offset(&s);
-        bl.srcOffsets[1] = (VkOffset3D){s.x + (int32_t)s.w, s.y + (int32_t)s.h, is3d ? s.z + (int32_t)s.nz : 1};
+        bl.srcOffsets[1] = (VkOffset3D){s.x + (int32_t)s.w, s.y + (int32_t)s.h, s3d ? s.z + (int32_t)s.nz : 1};
         bl.dstOffsets[0] = sub_offset(&d);
-        bl.dstOffsets[1] = (VkOffset3D){d.x + (int32_t)d.w, d.y + (int32_t)d.h, is3d ? d.z + (int32_t)d.nz : 1};
-        int linear = (p->flags & NVN_COPY_FLAGS_LINEAR_FILTER_BIT) && s.aspect == VK_IMAGE_ASPECT_COLOR_BIT;
+        bl.dstOffsets[1] = (VkOffset3D){d.x + (int32_t)d.w, d.y + (int32_t)d.h, d3d ? d.z + (int32_t)d.nz : 1};
         vkCmdBlitImage(ex->cb, s.img->image, VK_IMAGE_LAYOUT_GENERAL, d.img->image, VK_IMAGE_LAYOUT_GENERAL, 1, &bl,
                        linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     }
@@ -845,19 +904,6 @@ static void clear_buf(VkExec *ex, const p_clear_buf *p) {
 
 // ---- texture clears
 
-static int int_format(VkFormat f) {
-    switch (f) {
-    case VK_FORMAT_R8_UINT: case VK_FORMAT_R8G8_UINT: case VK_FORMAT_R8G8B8A8_UINT: case VK_FORMAT_R8_SINT:
-    case VK_FORMAT_R8G8_SINT: case VK_FORMAT_R8G8B8A8_SINT: case VK_FORMAT_R16_UINT: case VK_FORMAT_R16G16_UINT:
-    case VK_FORMAT_R16G16B16A16_UINT: case VK_FORMAT_R16_SINT: case VK_FORMAT_R16G16_SINT:
-    case VK_FORMAT_R16G16B16A16_SINT: case VK_FORMAT_R32_UINT: case VK_FORMAT_R32G32_UINT:
-    case VK_FORMAT_R32G32B32A32_UINT: case VK_FORMAT_R32_SINT: case VK_FORMAT_R32G32_SINT:
-    case VK_FORMAT_R32G32B32A32_SINT: case VK_FORMAT_A2B10G10R10_UINT_PACK32:
-        return 1;
-    default: return 0;
-    }
-}
-
 // Whole levels only (vkCmdClear*Image has no rectangle); partial regions, channel masks and a view that reinterprets
 // the format are skipped (MacNativeGames does not replay them either, nvn_mtl.m).
 static void clear_tex(VkExec *ex, const p_clear_tex *p) {
@@ -879,7 +925,7 @@ static void clear_tex(VkExec *ex, const p_clear_tex *p) {
     if (img->aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
         rng.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         VkClearColorValue cv;
-        if (int_format(img->format) != (p->is_uint != 0)) {
+        if ((num_kind(img->format) != 0) != (p->is_uint != 0)) {
             warn_once(W_CLEAR, "texture clear value kind (uint %d) does not match format %d: skipped", p->is_uint, (int)img->format);
             return;
         }

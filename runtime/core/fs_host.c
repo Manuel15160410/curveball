@@ -167,6 +167,10 @@ static int remove_tree(const char *path) {
     }
     int bad = 0;
     if (kind == PLAT_FS_DIR) {
+        // curveball: on Linux nothing can be deleted from a read-only directory (Windows only refuses to delete the
+        // directory itself), so one left in the save's working copy ended every later start with a fatal error. The
+        // save probe found it once it ran without root (CI, tools/savetest).
+        plat_file_set_readonly(path, 0);
         Listing l;
         list_dir(path, &l);
         for (int i = 0; i < l.n; i++) {
@@ -587,7 +591,23 @@ static void save_wait_commit(void) {
     plat_mutex_unlock(&pend_lock);
 }
 
-void fs_save_flush(void) { save_wait_commit(); }
+// curveball: a Commit that failed (a virus scanner holding the staging copy past MOVE_TRIES, a full disk) had already
+// told the game it was done, so nothing tried it again: when the player then quit, or the game unmounted the save, the
+// changes went with the working copy. failed_change is save_changed_ns of the working copy that Commit took, 0 after one
+// that worked: with nothing written since, the working copy is that Commit's, whole, and is committed once more here.
+static volatile int64_t failed_change;
+static uint32_t commit_run(void);
+void fs_save_flush(void) {
+    save_wait_commit();
+    int64_t at = plat_cas64(&failed_change, 0, 0);
+    if (!at || at != plat_cas64(&save_changed_ns, 0, 0) || !plat_cas32(&save_dirty, 0, 0) ||
+        plat_cas32(&save_writers, 0, 0) > 0)
+        return;
+    rt_log("fs: the last save commit failed; trying it once more");
+    plat_inc32(&save_writers);
+    plat_xchg32(&commit_pending, 1);
+    commit_run();
+}
 
 // fastball: --import-save (save_import.c). The committed save becomes a copy of the save data files in src as
 // another host keeps them. A Switch save is the same files on every host: MLB lists the save's folders and reads them
@@ -680,6 +700,7 @@ done:
 static uint32_t commit_run(void) {
     plat_mutex_lock(&tx_lock);
     uint32_t r = save_commit_locked();
+    plat_xchg64(&failed_change, r ? plat_cas64(&save_changed_ns, 0, 0) : 0);
     plat_dec32(&save_writers);
     plat_mutex_unlock(&tx_lock);
     plat_mutex_lock(&pend_lock);
@@ -976,7 +997,7 @@ static uint32_t read_cache_list(int *count, CacheStorageInfo *out, uint64_t h, i
 static void close_cache_list(uint64_t h) { free((void *)(uintptr_t)h); }
 
 static void unmount(const char *name) {
-    save_wait_commit();   // else the working copy could go before a Commit queued just now has copied it
+    fs_save_flush();   // else the working copy could go before a Commit queued just now has copied it
     plat_mutex_lock(&tx_lock);
     plat_mutex_lock(&lock);
     for (int i = 0; i < NMOUNTS; i++)
@@ -1869,6 +1890,33 @@ static void probe_save_tx(const uint64_t *uid) {
     CALL(S_UNMOUNT, U("save"));
     CHECK(tx_read_committed("tx_a.sav") == gen && RES(S_MOUNT_SAVE, U("save"), U(uid)) == 0 && tx_read(a) == gen,
           "an Unmount right after Commit lost it");
+    committed = gen;
+
+    // curveball: a Commit that fails (here a folder stands where it wants its finished copy) leaves the committed save
+    // as it was; quitting or unmounting tries it once more, but not once the game wrote something after it
+    char blocked[1100], block[1110];
+    snprintf(blocked, sizeof blocked, "%s/ready-%010u", tx_root, ready_seq + 1);
+    snprintf(block, sizeof block, "%s/x", blocked);
+    int failed = ++gen;
+    CHECK(!plat_fs_mkdir(blocked) && plat_file_write(block, "x", 1) && tx_write(a, failed) &&
+          RES(S_COMMIT, U("save")) == 0, "Commit that cannot finish");
+    save_wait_commit();
+    CHECK(tx_read_committed("tx_a.sav") == committed, "a failed Commit changed the committed save");
+    remove_tree(blocked);
+    fs_save_flush();
+    CHECK(tx_read_committed("tx_a.sav") == failed, "a failed Commit was not tried again: tx_a %d, expected %d",
+          tx_read_committed("tx_a.sav"), failed);
+    committed = failed;
+    snprintf(blocked, sizeof blocked, "%s/ready-%010u", tx_root, ready_seq + 1);
+    snprintf(block, sizeof block, "%s/x", blocked);
+    CHECK(!plat_fs_mkdir(blocked) && plat_file_write(block, "x", 1) && tx_write(a, ++gen) &&
+          RES(S_COMMIT, U("save")) == 0, "a second Commit that cannot finish");
+    save_wait_commit();
+    remove_tree(blocked);
+    CHECK(tx_write(a, ++gen), "a write after the failed Commit");
+    fs_save_flush();
+    CHECK(tx_read_committed("tx_a.sav") == committed, "changes after a failed Commit were committed by the exit");
+    CHECK(tx_commit() == 0 && tx_read_committed("tx_a.sav") == gen, "the next Commit after a failed one");
     committed = gen;
 
     // a file of the committed save held open by another program (a virus scanner, Explorer's preview, a sync tool):

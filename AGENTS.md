@@ -108,6 +108,10 @@ executable", "Command line"): one program to run (`Curveball.exe` starts the bui
 nothing in `%LOCALAPPDATA%` or shortcuts unless asked), and a flag for every choice (`mlb.exe --help`: every `cfg.c`
 setting is a flag). A new setting needs no extra flag code, but anything new the setup writes must stay in its folder.
 
+Without the game at hand: `.github/workflows/release-draft.yml` (Actions, by hand) builds both setups on GitHub from the
+repository alone (`tools/release_inputs.py`) and puts them on the version's **draft** release; it never publishes. The Linux
+zip must come from Ubuntu 22.04 (glibc 2.35, checked by `make_release_linux.py`), so from there or from that workflow.
+
 Publishing a version: bump `VERSION`, write `docs/release-notes-<version>.md`, commit and push, run
 `tools/make_release.py`, then `gh release create v<version> work/release/Curveball-<version>-windows.zip
 --target <full commit SHA> --title "Curveball <version>" --notes-file
@@ -123,6 +127,9 @@ GitHub's API and update from it (`installer/update.py`): the only asset the upda
   tree: `MLB_TRACE=perf,sched`, `MLB_SAMPLER=on`, `MLB_CAPTURE_KEY=1`, `MLB_STATEDUMP=1`.
 - Once a second (`MLB_TRACE=perf`): `perf: frame N:` lines (fps, GPU time, texture uploads and aliases, VRAM), `mem:`; `sched:` with `sched`.
   `sched: <thread> wait N: host on exe+0x...` names where a thread is stuck.
+- Freeze: after 10 s without a new frame (`MLB_FREEZE_REPORT`, 0 off) `freeze:` lines give the replay queue, the GPU
+  timeline, every game thread's wait and every host thread's call chain (`freeze.c`; chains on Windows only). Long loads
+  give them too, followed by `freeze: frames again`. `window lost the focus` lines say how long ago the last frame was.
 - Crash: `FATAL: ...` with host frames like `mlb+0xc0944`. Symbolize them with
   `"/c/Program Files/LLVM/bin/llvm-symbolizer.exe" --obj=work/build/mlb.exe --relative-address 0xc0944`.
 - With `MLB_SAMPLER=on`, slow frames (19 ms+) dump a sampler profile to `work/profile/prof.txt.f<frame>`. Read it with

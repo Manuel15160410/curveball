@@ -9,7 +9,7 @@
 //   job: { "key", "stage": "vs|ps|cs", "code": path (graphics = 0x50-byte SPH + instructions, compute = instructions), "c1": hex,
 //          "tex": {slot: type}, "img": {slot: {type, fmt}}, "attr": {loc: float|sint|uint}, "fout": {idx: float|sint|uint},
 //          "local": [x, y, z], "shared": bytes, "debug": bool, "reduced": bool, "softfloat64": bool, "zero_locals": bool,
-//          "sbuf_align": int, "subgroup": int }
+//          "sbuf_align": int, "subgroup": int, "nonuniform": bool }
 //   Output: <out>/<key>.spv and <out>/<key>.res.json (bindings, queried slots, notes).
 using Ryujinx.Common.Memory;
 using Ryujinx.Graphics.Shader;
@@ -137,6 +137,10 @@ static class SwshXlate
         public bool QueryMotionPrevious() => _job["mvprev"] is JsonValue v && v.TryGetValue<bool>(out bool b) && b;
         // "zero_locals": true: function-local variables start at 0 (patch 0016, runtime/vk_caps.c decides per driver).
         public bool QueryZeroLocals() => _job["zero_locals"] is JsonValue v && v.TryGetValue<bool>(out bool b) && b;
+        // curveball: "nonuniform": true: the host indexes texture arrays non-uniformly (runtime/gfx/vk_caps.c), and an indexed
+        // texture is marked NonUniform. MLB's crowd picks each spectator's texture from the handle table: without the mark
+        // the index must be the same for all invocations of a draw, and a GPU may read one invocation's texture for all.
+        public bool QueryHostSupportsShaderNonUniformIndexing() => _job["nonuniform"] is JsonValue v && v.TryGetValue<bool>(out bool b) && b;
         public int MotionPreviousLocation = -1, MotionPreviousBanks;
         public void ReportMotionPrevious(int location, int banks) => (MotionPreviousLocation, MotionPreviousBanks) = (location, banks);
     }

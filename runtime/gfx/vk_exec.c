@@ -787,6 +787,11 @@ static int whole_target(const VkExec *ex, const VkExecTarget *t) {
     // vkCmdClear*Image addresses a 3D level whole, not one depth plane: slices of a 3D target clear in a pass; it
     // cannot clear a compressed image: views of BC blocks clear in a pass too
     if (ex->in_pass || t->is3d || t->blocks || t->width != ex->pass_w || t->height != ex->pass_h) return 0;
+    // curveball: nor a target viewed in another format than its image's. vkCmdClearColorImage encodes the value in the
+    // image's format, so an sRGB texture cleared through its linear view (0.5) got the sRGB code of 0.5 (0xbc, not 0x80),
+    // and an integer view's value was read as a float; a stand-in of a 3D BC target (bc_standin) was cleared without its
+    // copy back into the texture, which only a pass end records. The clear in a pass goes through the view.
+    if (t->img && t->img->format != t->format) return 0;
     if (!ex->has_scissor) return 1;
     const p_scissor *s = &ex->scissor;
     return s->x <= 0 && s->y <= 0 && (int64_t)s->x + s->w >= t->width && (int64_t)s->y + s->h >= t->height;

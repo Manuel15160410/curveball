@@ -70,6 +70,20 @@ work/build/mlb.exe
 when `work/gen` was generated from another version's `main`. The dev tree runs 1.0.20; 1.0.15's files are in
 `work/update-1.0.15` and `work/romfs-1.0.15` (AGENTS.md, "Game versions").
 
+### Tests of the Vulkan back end
+
+`sh tools/gfxtest/run.sh` (Linux; its header lists what it needs) builds the runtime's Vulkan back end with
+`tools/gfxtest/gfxtest.c` and replays small hand-made NVN command streams: copies, clears, textures sharing storage, the
+replay queue. It reads the results back and fails on any validation error. No GPU (Mesa's software driver will do), game
+files or shaders are needed, so draws and dispatches are not covered.
+
+### Tests of the saves and the sound output
+
+- `sh tools/savetest/run.sh` (Linux) runs the file system probe (`mlb.exe --probe-fs`: the RomFS mount, saves, a crash at
+  every step of a Commit, a Commit that fails) without the game, on a made-up RomFS.
+- `sh tools/audiotest/run.sh` (llvm-mingw, and Wine on Linux) runs the WASAPI output against simulated playback devices:
+  one unplugged, one that appears, another default picked in Windows, none at the start.
+
 ### Profile-guided optimisation of the runtime
 
 The runtime (not the game's code) is compiled with `tools/data/runtime.profdata`, counts of which runtime functions and
@@ -142,6 +156,17 @@ The first fetches the pinned Vulkan headers, VMA and SDL 3.4.18 (headers and `SD
 `work/deps` and generates `vulkan-1.lib` from the driver's loader. `tools/build.py` copies `SDL3.dll` next to
 `mlb.exe`. The second builds the shader translator `work/xlate/totk_xlate.exe` with .NET 10 NativeAOT; it needs VS 2022's
 linker. `tools/shader_smoke.py` translates a sample of MLB's FXB shaders offline: 66 of 66 translate.
+
+A runnable `mlb.exe` also needs that translator **at run time**: it turns the game's Maxwell shaders into SPIR-V through
+`totk_xlate.exe --serve`. The runtime looks for it in the `TOTK_XLATE` setting, then beside `mlb.exe`, then in
+`work/xlate/` walking up from the exe (`gfx_shader.c` `init_paths`). A dev build in `work/build` finds
+`work/xlate/totk_xlate.exe` that way, but a **copied or portable** build — a test or diagnostic folder placed anywhere —
+finds nothing unless the translator travels with it. Copy `totk_xlate.exe` and its `totk_xlate.id` (the translator's
+identity, mixed into every shader-cache key) next to `mlb.exe`, or point `TOTK_XLATE` at the exe. Without it every
+translation fails (`translator not found (<none>)`, then `translation failed: translator unavailable`) and the draws that
+need those shaders are skipped — a black or broken picture while the process keeps running. Build it with
+`tools/build_xlate.py` (the vendored MIT Ryujinx sources; the binary is a build artifact and is not committed) or copy
+both files from an installed build; the installer's finish step places them for a real install.
 
 ## Boot progress (1.0.15; 1.0.20 boots the same way)
 
