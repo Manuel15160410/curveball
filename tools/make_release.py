@@ -429,6 +429,16 @@ def smoke_packages(out):
     shutil.rmtree(folder, ignore_errors=True)
 
 
+def drop_bytecode(out):
+    """The .pyc files the smoke runs left behind. They were shipped in 0.1.2's first draft: they hold the full path of the
+    folder the release was made in, the maintainer's user name with it, and are of no use to the player's Python."""
+    for d in sorted(out.rglob('__pycache__')):
+        shutil.rmtree(d, ignore_errors=True)
+    left = [p.relative_to(out).as_posix() for p in out.rglob('*.pyc')]
+    if left:
+        sys.exit(f'bytecode left in the release: {left[:5]}')
+
+
 def export_head():
     """A clean copy of the committed tree (git archive HEAD) in work/release-src: the release is made of exactly what is
     committed, whatever the working tree holds (work in progress stays out, and is never touched)."""
@@ -479,6 +489,7 @@ def main():
     build_launcher(folder, llvm)
     check_folder(folder)
     smoke(folder)
+    drop_bytecode(folder)
     size = sum(p.stat().st_size for p in folder.rglob('*') if p.is_file())
     print(f'{folder}: {size / (1 << 20):.0f} MiB, version {ver}')
     if not a.no_zip:

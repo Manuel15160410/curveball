@@ -43,6 +43,7 @@ The zip is `Curveball-<version>-linux.zip` (the launcher is the Curveball script
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -263,6 +264,37 @@ def smoke(out):
     shutil.rmtree(dest, ignore_errors=True)
 
 
+def drop_bytecode(out):
+    """The .pyc files the smoke runs left behind. They were shipped in 0.1.2's first draft: they hold the full path of the
+    folder the release was made in, the maintainer's user name with it, and are of no use to the player's Python."""
+    for d in sorted(out.rglob('__pycache__')):
+        shutil.rmtree(d, ignore_errors=True)
+    left = [p.relative_to(out).as_posix() for p in out.rglob('*.pyc')]
+    if left:
+        sys.exit(f'bytecode left in the release: {left[:5]}')
+
+
+GLIBC_MAX = (2, 35)   # what README and docs/linux.md promise: Ubuntu 22.04
+
+
+def check_glibc(out):
+    """The binaries run and link on the glibc the README names. Built on Ubuntu 24.04 they did not (0.1.2's first draft):
+    SDL3 wanted 2.38, and clang there turns sscanf and strtol into glibc 2.38's __isoc23_ ones."""
+    bad = []
+    for rel in ('bin/totk_xlate', 'runtime/deps/lib/libSDL3.so.0', 'runtime/libmlbrt.a'):
+        data = (out / rel).read_bytes()
+        vers = {tuple(int(x) for x in m.decode().split('.')) for m in re.findall(rb'GLIBC_(\d+\.\d+)', data)}
+        new = max(vers, default=(0, 0))
+        if new > GLIBC_MAX:
+            bad.append(f'{rel} needs glibc {new[0]}.{new[1]}')
+        if b'__isoc23_' in data:
+            bad.append(f'{rel} uses __isoc23_ functions (glibc 2.38)')
+    if bad:
+        sys.exit(f'make_release_linux: glibc {GLIBC_MAX[0]}.{GLIBC_MAX[1]} is the oldest promised: ' + '; '.join(bad) +
+                 '. Build the inputs on Ubuntu 22.04 (docs/linux.md)')
+    print(f'glibc check: {GLIBC_MAX[0]}.{GLIBC_MAX[1]} is enough')
+
+
 def export_head():
     """A clean copy of the committed tree (git archive HEAD) in work/release-src: the release is made of exactly what
     is committed, whatever the working tree holds (work in progress stays out, and is never touched)."""
@@ -312,7 +344,9 @@ def main():
     build_sources(folder, ver)
     build_launcher(folder)
     check_folder(folder)
+    check_glibc(folder)
     smoke(folder)
+    drop_bytecode(folder)
     size = sum(p.stat().st_size for p in folder.rglob('*') if p.is_file())
     print(f'{folder}: {size / (1 << 20):.0f} MiB, version {ver}')
     if not a.no_zip:
