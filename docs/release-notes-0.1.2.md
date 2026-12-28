@@ -44,6 +44,7 @@ Linux. También corrige lo que los PR #4 y #5 habían dejado a medias; está se�
   todo su grupo.
 - **Texturas de relleno con basura.** Cuando una textura no se puede enlazar se usa una de relleno, que nunca se limpiaba.
   Pasaba en cada carga de estadio con una textura blanca del juego: el shader recibía el relleno en vez del blanco.
+  El arreglo vale también cuando esa textura solo existe en la memoria de la tarjeta.
 
 Los dos fallos se reproducen en una prueba automática que falla sin el arreglo y pasa con él. **No está confirmado que sean la
 causa del público negro**: hay que mirarlo en el juego.

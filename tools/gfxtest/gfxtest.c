@@ -393,6 +393,31 @@ static void shader_tests(void) {
     read_back(&out2, 0, 32, 1, 1, B_);
     end(all(B_, 32 * 4, &one[0][0], 16));
 
+    // the same in a pool the CPU has no access to: the game writes such textures with WriteTexels, and only the image has them
+    start("the same, in a pool without CPU access");
+    static pool_t gpu;
+    gpu = (pool_t){.flags = NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED, .size = 1u << 20};
+    gpu.mem = mmap((void *)0x1010000000ull, gpu.size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    gfx_vulkan_backend.pool_init(&gpu);
+    tex_t w[4], out4 = out_image();
+    for (int i = 0; i < 4; i++) {
+        w[i] = tex_at(gpu.mem + i * 0x10000, NVN_TEXTURE_TARGET_2D, NVN_FORMAT_RGBA8, 1, 1, 1, 1);
+        w[i].pool = &gpu, w[i].pool_flags = (uint16_t)gpu.flags, w[i].off = i * 0x10000;
+        fill(&w[i], 0, 1, 1, 1, one[i]);
+        gfx_vulkan_backend.texture_register(id[i] = 60 + i, &w[i], NULL);
+    }
+    run_table(table_shader(DIM_CUBE), id, &out4);
+    read_back(&out4, 0, 32, 1, 1, B_);
+    end(all(B_, 32 * 4, &one[0][0], 16));
+
+    start("... and no old colour once the GPU cleared one of them");
+    begin();
+    rt_clear(&w[0], NULL, (float[4]){0, 1, 0, 1});
+    submit();
+    run_table(table_shader(DIM_CUBE), id, &out4);
+    read_back(&out4, 0, 4, 1, 1, B_);
+    end(all(B_, 4, (uint8_t[]){0}, 1) && all(B_ + 4, 12, one[1], 12));
+
     start("empty entries of a texture table read as zero");
     tex_t out3 = out_image();
     run_table(table_shader(DIM_2D), (int[4]){0, 0, 0, 0}, &out3);
