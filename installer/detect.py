@@ -431,6 +431,30 @@ def vulkan_problem():
     return None
 
 
+CLANG_MIN = 18   # runtime/core/simd_fp.h, in every generated file: __builtin_elementwise_sqrt and _fma
+
+
+def clang():
+    """The clang the Linux build uses: (program, major version). The one named clang when it is new enough, else the
+    newest clang-<n> that is; (None, the version found) when there is none, (None, None) without any clang. The setup
+    took any clang: with Ubuntu 22.04's (14) it extracted 37 GB and then failed on the first game file."""
+    found = None
+    for name in ['clang'] + [f'clang-{n}' for n in range(40, CLANG_MIN - 1, -1)]:
+        path = shutil.which(name)
+        if not path:
+            continue
+        try:
+            out = subprocess.run([path, '--version'], capture_output=True, text=True, timeout=30).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        m = re.search(r'clang version (\d+)', out)
+        if m and int(m.group(1)) >= CLANG_MIN:
+            return path, int(m.group(1))
+        if m and found is None:
+            found = int(m.group(1))
+    return None, found
+
+
 def kernel_version():
     """The running kernel as (major, minor), or None when it cannot be read (curveball: Linux). The write
     watch (userfaultfd PAGEMAP_SCAN) the port needs to play came in 6.7 (docs/linux.md)."""

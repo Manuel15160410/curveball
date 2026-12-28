@@ -79,8 +79,9 @@ You need:
 - about 40 GB free;
 - Linux with kernel 6.7 or later (the write watch needs it), glibc 2.35 or later, and a graphics driver with
   Vulkan 1.3;
-- clang, lld, ninja, python3 (with tkinter for the window), numpy and lz4:
-  Ubuntu/Debian: sudo apt install clang lld ninja-build python3 python3-tk python3-numpy python3-lz4
+- clang 18 or later, lld, ninja, python3 (with tkinter for the window), numpy and lz4:
+  Ubuntu 24.04+: sudo apt install clang lld ninja-build python3 python3-tk python3-numpy python3-lz4
+  Ubuntu 22.04, Debian 12: the same, and a newer clang beside theirs: https://apt.llvm.org (sudo bash llvm.sh 18)
   Fedora: sudo dnf install clang lld ninja python3 python3-tk python3-numpy python3-lz4
   (or pip install numpy lz4);
 - no SDL3 needed: libSDL3.so.0 ships in runtime/deps/lib and runs beside the game.

@@ -97,6 +97,28 @@ class VulkanProblem(unittest.TestCase):
         self.assertIsNone(self.problem([INTEGRATED]))
 
 
+class Clang(unittest.TestCase):
+    """clang(): new enough, or a clang-<n> beside an old one, or a version to name in the message."""
+
+    def pick(self, have):
+        run = mock.Mock(side_effect=lambda cmd, **k: mock.Mock(stdout=f'Ubuntu clang version {have[cmd[0]]}.1.0\n'))
+        with mock.patch.object(detect.shutil, 'which', side_effect=lambda n: n if n in have else None), \
+                mock.patch.object(detect.subprocess, 'run', run):
+            return detect.clang()
+
+    def test_new_enough(self):
+        self.assertEqual(self.pick({'clang': 18}), ('clang', 18))
+
+    def test_newer_one_beside_an_old_one(self):
+        self.assertEqual(self.pick({'clang': 14, 'clang-18': 18, 'clang-20': 20}), ('clang-20', 20))
+
+    def test_too_old(self):
+        self.assertEqual(self.pick({'clang': 14}), (None, 14))
+
+    def test_none(self):
+        self.assertEqual(self.pick({}), (None, None))
+
+
 class VulkanDevices(unittest.TestCase):
     """vulkan_devices() must never raise, whatever the machine has."""
 

@@ -209,6 +209,7 @@ runs, and what to do when it refuses:
 |---|---|---|
 | Kernel | Linux 6.7 or later (the write watch: userfaultfd + PAGEMAP_SCAN; SteamOS 3.8+) | Update the kernel or the distribution; WSL2's kernel is fine, a real GPU needs phase 2 |
 | Build tools | clang, lld, ninja, python3 on PATH | apt/dnf/pacman line in the message |
+| clang | 18 or later, as `clang` or `clang-<n>` (Ubuntu 22.04 and Debian 12 come with 14) | https://apt.llvm.org |
 | Window | tkinter (python3-tk on Debian/Ubuntu, python3-tkinter on Fedora) | the message says it; the command line works without it |
 | Python | 3.9 or later (dev tree and CI: 3.12, Ubuntu 22.04: 3.10) | update Python |
 | Tools' libraries | numpy and lz4 | pip install numpy lz4, or python3-numpy / python3-lz4 |

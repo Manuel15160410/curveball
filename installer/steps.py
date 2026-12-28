@@ -274,6 +274,13 @@ class Check(Step):
             raise InstallError('Missing build tools: ' + ', '.join(tools) + '. Install them (Debian/Ubuntu: '
                                'sudo apt install clang lld ninja-build python3; Fedora: sudo dnf install clang '
                                'lld ninja-build python3; Arch: sudo pacman -S clang lld ninja python).')
+        clang, cver = detect.clang()
+        if not clang:
+            raise InstallError((f'The installed clang is version {cver}' if cver else 'No usable clang was found') +
+                               f', and compiling the game needs {detect.CLANG_MIN} or later. Install a newer one: Ubuntu '
+                               '24.04 and later: sudo apt install clang; Ubuntu 22.04 and Debian 12: the script at '
+                               'https://apt.llvm.org (sudo bash llvm.sh 18). It can stay beside the old one.')
+        rep.log(f'clang: {clang} (version {cver})')
         # The window (installer/gui.py, tkinter) is the setup for players: a missing python3-tk used to leave
         # an ImportError with no explanation. The extraction tools need numpy and lz4; the tools' code needs
         # a Python of this release's generation (the venv on the dev tree and CI run 3.12, Ubuntu 22.04 has
@@ -499,6 +506,7 @@ class Build(Step):
             # clang, and the clang of an older distribution (Ubuntu 24.04 has 18) stops on its format; the
             # runtime library the release ships is built without a profile anyway (tools/make_release_linux.py)
             ctx.run_tool(self.id, py + [lay.tools / 'build.py', '--deps', lay.deps, '--pgo', 'off',
+                                        '--clang', detect.clang()[0] or 'clang',
                                         '--runtime-lib', lay.runtime_lib, '--portable',
                                         '--exefs', ctx.game / 'exefs', '--gen', gen, '--out', out], build_line)
         else:
