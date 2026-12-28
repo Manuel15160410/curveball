@@ -444,6 +444,8 @@ typedef struct {
     uint8_t scale;                 // 1, or TOTK_SHADOW_SCALE for a shadow map made larger than the game's (vk_texture.c
                                    // shadow_scale_of): width and height above are the larger ones, the game's regions
                                    // are multiplied by it
+    uint8_t texel_known;           // curveball: texel holds a 1x1 4-byte image's content as WriteTexels last set it; 0 once
+    uint32_t texel;                // the GPU wrote it (vk_exec_draw.c cube_of_texel; its storage may not hold it)
     uint8_t gone;                  // the entry was dropped (vk_texture.c destroy_tex, under the texture lock): image and
                                    // record live until the submission being recorded is done, and nothing may be cached
                                    // by its image handle, which the driver can hand out again after that

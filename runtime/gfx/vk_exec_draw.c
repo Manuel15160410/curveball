@@ -488,7 +488,8 @@ static VkImageView storage_dummy(int di, int code) {
 // curveball: MLB binds its 1x1 white 2D texture (0x161e01000) where the stadium's shaders sample a cube, once per stadium
 // load (a player's log: "bound as a placeholder ... wanted view type 3"). A 2D image has no cube view, so the shader read
 // the stand-in instead of white. One texel has no direction: a cube of that texel on all six faces is the same texture.
-// Made on first use per texel, format and swizzle and kept; NULL when the texture's bytes are not in guest memory.
+// Made on first use per texel, format and swizzle and kept; NULL when the GPU made its content.
+// A pool without CPU access has it in the image only: WriteTexels keeps the texel (VkTexImage.texel).
 static struct { uint32_t texel, swz; VkFormat fmt; VkImage image; VmaAllocation alloc; VkImageView view, sview; } CT[32];
 static int nct;
 
@@ -497,13 +498,15 @@ static void view_swizzle(const VkTexImage *img, const view_t *v, int hv, uint8_t
 static VkFormat sampled_view_format(const VkTexImage *img, const view_t *v, int hv);
 
 static VkImageView cube_of_texel(const VkTexImage *img, const view_t *v, int hv) {
-    if (img->type != VK_IMAGE_TYPE_2D || img->width != 1 || img->height != 1 || img->samples > 1 || !img->mirrored || img->gpu_owned)
+    if (img->type != VK_IMAGE_TYPE_2D || img->width != 1 || img->height != 1 || img->samples > 1 ||
+        (!img->texel_known && (!img->mirrored || img->gpu_owned)))
         return VK_NULL_HANDLE;
     VkFormat fmt = sampled_view_format(img, v, hv);
     if (fmt != VK_FORMAT_R8G8B8A8_UNORM && fmt != VK_FORMAT_R8G8B8A8_SRGB) return VK_NULL_HANDLE;
     uint32_t texel, swz;
     uint8_t sw[4];
-    memcpy(&texel, (const void *)(uintptr_t)img->addr, 4);   // one texel: the storage's first bytes in any layout
+    if (img->texel_known) texel = img->texel;
+    else memcpy(&texel, (const void *)(uintptr_t)img->addr, 4);   // one texel: the storage's first bytes in any layout
     view_swizzle(img, v, hv, sw);
     memcpy(&swz, sw, 4);
     for (int i = 0; i < nct; i++)

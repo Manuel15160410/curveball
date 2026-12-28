@@ -1781,6 +1781,7 @@ void vk_texture_gpu_written(const tex_t *t) {
 static void gpu_wrote(Tex *e) {
     make_fresh(e);   // a partial render keeps what the storage held before
     e->pub.gpu_owned = 1;
+    if (e->pub.texel_known) e->pub.texel_known = 0, tex_gen_bump(e->pub.addr);
     e->wseq = e->cseq = ++content_writes;
     if (cube_behind(e)) {
         cube_queue(e);   // the cubes over its storage copy the new content at the next pass or dispatch
@@ -1949,6 +1950,7 @@ static void cube_refresh(Tex *e) {
     vk_watch_note_tex(&e->t);
     e->cseq = src->wseq;
     e->pub.gpu_owned = 1;
+    if (e->pub.texel_known) e->pub.texel_known = 0, tex_gen_bump(e->pub.addr);
     if (e->pub.mirrored) vk_mem_changed(e->pub.addr, e->t.L.size, 0, &e->wgen), e->uploaded = 1;
     if (!cube && e->pub.mirrored) {
         // fastball: a block view's new content is GPU content the storage may not hold (the block image may never
@@ -2659,6 +2661,14 @@ void vk_write_texels(const tex_t *t, const view_t *v, const NVNcopyRegion *r, co
         else if (e->uploaded) e->wt_n++;
     } else if (e) {
         image_texels(e, &g, r, (uint8_t *)src, 1);
+    }
+    int bw, bh;
+    if (e && e->pub.width == 1 && e->pub.height == 1 && e->pub.layers == 1 && e->pub.depth == 1 &&
+        nvn_fmt_bpb(t->d.format, &bw, &bh) == 4) {
+        uint32_t texel;
+        memcpy(&texel, src, 4);
+        if (!e->pub.texel_known || texel != e->pub.texel) tex_gen_bump(e->pub.addr);   // descriptors made from the old one
+        e->pub.texel = texel, e->pub.texel_known = 1;
     }
     unlock();
 }
