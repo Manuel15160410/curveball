@@ -1,12 +1,13 @@
 // Regression tests of the Vulkan back end without the game: hand-made NVN op streams go through the real replay
 // (vk_backend.c, vk_exec*.c, vk_texture.c, vk_memory.c) on whatever Vulkan device there is, a software one (Mesa's
 // lavapipe) included, and the results are read back with ReadTexels. Every test also fails on a validation error of
-// its own. No window, no guest code, no shaders (those need the translator). Run: tools/gfxtest/run.sh
+// its own. No window, no guest code. The shader tests need the translator. Run: tools/gfxtest/run.sh
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 // The queue's counters are file statics: vk_backend.c is compiled into this file (run.sh leaves its object out).
 #include "../../runtime/gfx/vk_backend.c"
@@ -295,9 +296,115 @@ static void frame_bound(void) {   // texture releases must not count as presents
     end(r_presents_done == r_presents_queued);
 }
 
+// ---- shaders: a few lines of Maxwell code go through the real translator (work/xlate, tools/build_xlate.py) and the real
+// back end. Each writes one texel per invocation into a 32x1 image. Without the translator these tests are left out.
+#ifndef NVN_STAGE_CS
+#define NVN_STAGE_CS NVN_SHADER_STAGE_COMPUTE
+#endif
+#define INS_S2R_X(d) (0xF0C8ull << 48 | 33ull << 20 | 7ull << 16 | (d))                                     // S2R d, TID.X
+#define INS_AND(d, a, i) (0x3847ull << 48 | (uint64_t)(i) << 20 | 7ull << 16 | (a) << 8 | (d))              // LOP.AND d, a, i
+#define INS_SHL(d, a, i) (0x3848ull << 48 | (uint64_t)(i) << 20 | 7ull << 16 | (a) << 8 | (d))              // SHL d, a, i
+#define INS_LDC2(d, a, o) (0xEF94ull << 48 | 2ull << 36 | (uint64_t)(o) << 20 | 7ull << 16 | (a) << 8 | (d))   // LDC d, c2[a + o]
+#define INS_MOVI(d, v) (0x0100ull << 48 | (uint64_t)(v) << 20 | 7ull << 16 | 0xfull << 12 | (d))            // MOV32I d, v
+#define INS_MOV(d, a) (0x5C98ull << 48 | 0xfull << 39 | (uint64_t)(a) << 20 | 7ull << 16 | (d))             // MOV d, a
+#define INS_TEXB(d, a, b, dim) (0xDEB8ull << 48 | 1ull << 37 | 0xfull << 31 | (uint64_t)(dim) << 28 | (uint64_t)(b) << 20 | \
+                                7ull << 16 | (a) << 8 | (d))                                                // TEX.B.LZ d, a, b
+#define INS_SUST(s, a) (0xEB28ull << 48 | 0x48ull << 36 | 3ull << 33 | 0xfull << 20 | 7ull << 16 | (a) << 8 | (s))   // SUST.P.2D.RGBA image 0
+#define INS_EXIT (0xE300ull << 48 | 7ull << 16 | 0xf)
+#define INS_NOP (0x50B0ull << 48 | 7ull << 16)
+enum { DIM_2D = 2, DIM_CUBE = 6 };
+
+// Invocation i samples the texture of handle-table entry i & 3 (c2 0x168 + 8 (i & 3)), as MLB's crowd picks each
+// spectator's texture, in the middle of the texture (of face +X for a cube), and stores it at (i, 0).
+static const prog_t *table_shader(int dim) {
+    static uint8_t mem[2][0x880 + 32 * 8];
+    static prog_t prog[2];
+    int k = dim == DIM_CUBE;
+    uint8_t *ctl = mem[k];
+    uint64_t *code = (uint64_t *)(void *)(mem[k] + 0x880);
+    uint32_t half = 0x3f000000u, x = dim == DIM_CUBE ? 0x3f800000u : half, y = dim == DIM_CUBE ? 0 : half;
+    const uint64_t ins[] = {INS_S2R_X(0),   INS_AND(1, 0, 3), INS_SHL(1, 1, 3),  INS_LDC2(2, 1, 0x168),
+                            INS_MOVI(4, x), INS_MOVI(5, y),   INS_MOVI(6, 0),    INS_TEXB(8, 4, 2, dim),
+                            INS_MOV(12, 0), INS_MOVI(13, 0),  INS_SUST(8, 12),   INS_EXIT};
+    uint32_t n = 0;
+    for (size_t i = 0; i < sizeof ins / 8; i++) {
+        if (!(n & 3)) code[n++] = 0x001F8000FC0007E0ull;   // a scheduling word before every three instructions
+        code[n++] = ins[i];
+    }
+    while (n & 3) code[n++] = INS_NOP;
+    uint32_t len = n * 8, stage = NVN_STAGE_CS, local[3] = {32, 1, 1};
+    memcpy(ctl + 0x700, &len, 4), memcpy(ctl + 0x704, &len, 4), memcpy(ctl + 0x714, &stage, 4), memcpy(ctl + 0x748, local, 12);
+    prog[k] = (prog_t){.nstage = 1, .serial = 0x7000u + (unsigned)k};
+    prog[k].sd[0].data = (uintptr_t)code, prog[k].sd[0].control = ctl;
+    return &prog[k];
+}
+
+static tex_t out_image(void) {
+    tex_t t = tex2d(NVN_FORMAT_RGBA8, 32, 1, 1);
+    t.d.flags = NVN_TEXTURE_FLAGS_IMAGE;
+    return t;
+}
+static void run_table(const prog_t *p, const int tex[4], const tex_t *out) {
+    enum { OUT_ID = 90, SAMP_ID = 5 };
+    samp_par sp = {.lod_max = 1000.0f};
+    gfx_vulkan_backend.sampler_register(SAMP_ID, &sp);
+    gfx_vulkan_backend.texture_register(OUT_ID, out, NULL);
+    begin();
+    p_bind_program bp = {p, 1 << NVN_STAGE_CS};
+    op(OP_BIND_PROGRAM, &bp, sizeof bp);
+    p_bind_handles t = {.stage = NVN_STAGE_CS, .first = 0, .n = 4}, im = {.stage = NVN_STAGE_CS, .first = 0, .n = 1};
+    for (int i = 0; i < 4; i++) t.h[i] = tex[i] ? (uint64_t)tex[i] | (uint64_t)SAMP_ID << 20 : 0;
+    im.h[0] = OUT_ID;
+    op(OP_BIND_TEX, &t, sizeof t), op(OP_BIND_IMG, &im, sizeof im);
+    p_dispatch d = {1, 1, 1, 0};
+    op(OP_DISPATCH, &d, sizeof d);
+    submit();
+}
+
+static void shader_tests(void) {
+    if (access("work/xlate/totk_xlate", X_OK)) {
+        printf("shader tests: left out, no translator (tools/build_xlate.py)\n");
+        return;
+    }
+    static const uint8_t col[4][4] = {{0xff, 0, 0, 0xff}, {0, 0xff, 0, 0xff}, {0, 0, 0xff, 0xff}, {0xff, 0xff, 0, 0xff}};
+    tex_t t[4], out = out_image();
+    int id[4];
+    for (int i = 0; i < 4; i++) {
+        t[i] = tex2d(NVN_FORMAT_RGBA8, 4, 4, 1);
+        for (int k = 0; k < 16; k++) memcpy(A + 4 * k, col[i], 4);
+        fill(&t[i], 0, 4, 4, 1, A);
+        gfx_vulkan_backend.texture_register(id[i] = 40 + i, &t[i], NULL);
+    }
+    start("each invocation its own texture of a table (the crowd)");
+    run_table(table_shader(DIM_2D), id, &out);
+    read_back(&out, 0, 32, 1, 1, B_);
+    end(all(B_, 32 * 4, &col[0][0], 16));
+
+    // MLB binds its 1x1 white 2D texture where the stadium's shaders sample a cube (0x161e01000, at every stadium load)
+    start("1x1 2D textures bound where a shader samples a cube");
+    static const uint8_t one[4][4] = {{0xff, 0xff, 0xff, 0xff}, {0x80, 0x40, 0x20, 0xff}, {0xff, 0xff, 0xff, 0xff}, {0, 0, 0, 0xff}};
+    tex_t u[4], out2 = out_image();
+    for (int i = 0; i < 4; i++) {
+        u[i] = tex2d(NVN_FORMAT_RGBA8, 1, 1, 1);
+        fill(&u[i], 0, 1, 1, 1, one[i]);
+        gfx_vulkan_backend.texture_register(id[i] = 50 + i, &u[i], NULL);
+    }
+    run_table(table_shader(DIM_CUBE), id, &out2);
+    read_back(&out2, 0, 32, 1, 1, B_);
+    end(all(B_, 32 * 4, &one[0][0], 16));
+
+    start("empty entries of a texture table read as zero");
+    tex_t out3 = out_image();
+    run_table(table_shader(DIM_2D), (int[4]){0, 0, 0, 0}, &out3);
+    memset(B_, 0xee, 32 * 4);
+    read_back(&out3, 0, 32, 1, 1, B_);
+    end(all(B_, 32 * 4, (uint8_t[]){0}, 1));
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     cfg_set("VK_VALIDATION", "1"), cfg_set("REPLAY_ASYNC", "1");
+    cfg_set("XLATE", "work/xlate/totk_xlate"), cfg_set("SHADER_CACHE", "work/gfxtest/shader-cache");
     // a low address, as the guest's: the page tables of vk_memory.c cover 2^39 bytes
     heap = mmap((void *)0x1000000000ull, HEAP, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     if (heap == MAP_FAILED) return perror("mmap"), 2;
@@ -313,6 +420,7 @@ int main(void) {
     alias_partial_levels();
     depth_stencil();
     frame_bound();
+    shader_tests();
     printf("gfxtest: %d failed\n", failed);
     fflush(stdout);
     _Exit(failed != 0);
