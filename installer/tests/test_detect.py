@@ -107,6 +107,28 @@ class VulkanDevices(unittest.TestCase):
             self.fail(f'vulkan_devices() raised: {e}')
         self.assertTrue(got is None or isinstance(got, list))
 
+    def test_the_driver_gets_room_for_its_whole_answer(self):
+        """vkGetPhysicalDeviceProperties writes 824 bytes (sizeof(VkPhysicalDeviceProperties), 64-bit). With a buffer of
+        512 it wrote over Python's heap. A made-up loader stands in for the driver and fills all it may."""
+        import ctypes as C
+        create = C.CFUNCTYPE(C.c_int32, C.c_void_p, C.c_void_p, C.POINTER(C.c_void_p))(
+            lambda ci, al, out: out.__setitem__(0, 1) or 0)
+        devices = C.CFUNCTYPE(C.c_int32, C.c_void_p, C.POINTER(C.c_uint32), C.POINTER(C.c_void_p))(
+            lambda inst, n, out: n.__setitem__(0, 1) or (out.__setitem__(0, 7) if out else None) or 0)
+        room = []
+
+        def fill(dev, p):
+            room.append(detect.VK_PROPERTIES_BYTES)
+            if room[-1] >= 824:   # never the overrun itself
+                C.memset(p, 0x41, 824)
+        props = C.CFUNCTYPE(None, C.c_void_p, C.c_void_p)(fill)
+        table = {b'vkCreateInstance': create, b'vkEnumeratePhysicalDevices': devices, b'vkGetPhysicalDeviceProperties': props}
+        proc = mock.Mock(side_effect=lambda inst, name: C.cast(table[name], C.c_void_p).value)
+        with mock.patch.object(detect.ctypes, 'CDLL', return_value=mock.Mock(vkGetInstanceProcAddr=proc)):
+            got = detect.vulkan_devices_inprocess()
+        self.assertEqual(len(got), 1)
+        self.assertGreaterEqual(room[0], 824)
+
 
 if __name__ == '__main__':
     unittest.main()

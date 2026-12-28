@@ -289,6 +289,9 @@ class VkInstanceCreateInfo(ctypes.Structure):
                 ('ppEnabledExtensionNames', ctypes.POINTER(ctypes.c_char_p))]
 
 
+VK_PROPERTIES_BYTES = 4096   # room for VkPhysicalDeviceProperties: 824 bytes on 64-bit
+
+
 def vulkan_devices():
     """The GPUs Vulkan exposes on this machine: [{name, vendor, api, type}], [] when the loader works but has
     no device, None when Vulkan cannot start at all (loader missing, instance failed, probe unavailable).
@@ -359,14 +362,13 @@ def vulkan_devices_inprocess():
             return None
         props_fn = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(get_props)
         out = []
-        # One buffer, cleared between devices: a fresh ctypes buffer per device made Python's garbage
-        # collector run mid-loop and the process died at exit in the collector (access violation, measured on
-        # an NVIDIA driver on Windows). The first bytes of VkPhysicalDeviceProperties are all this reads.
-        buf = (ctypes.c_uint8 * 512)()
+        # The driver fills the whole VkPhysicalDeviceProperties, 824 bytes, of which this reads the first 276. The
+        # buffer had 512: each call wrote 312 bytes past it into Python's heap, which is what killed the probe in the
+        # garbage collector at exit on an NVIDIA driver (0.1.2 only moved the walk into a process of its own).
+        buf = (ctypes.c_uint8 * VK_PROPERTIES_BYTES)()
         nul = bytes([0])
         for dev in devices:
-            for i in range(512):
-                buf[i] = 0
+            ctypes.memset(buf, 0, VK_PROPERTIES_BYTES)
             props_fn(dev, buf)
             words = [int.from_bytes(bytes(buf[i * 4:i * 4 + 4]), 'little') for i in range(5)]
             api, _driver, vendor, _devid, devtype = words
