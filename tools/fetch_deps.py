@@ -121,6 +121,8 @@ def import_lib(out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', type=Path, default=ROOT / 'work' / 'deps')
+    ap.add_argument('--no-import-lib', action='store_true',
+                    help='no vulkan-1.lib: this PC has no graphics driver to make it from (tools/release_inputs.py brings one)')
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     headers(a.out)
@@ -128,7 +130,7 @@ def main():
     sdl3(a.out)
     if LINUX:
         print('Linux: headers only (the build links the system libvulkan and libSDL3)')
-    else:
+    elif not a.no_import_lib:
         import_lib(a.out)
 
 
