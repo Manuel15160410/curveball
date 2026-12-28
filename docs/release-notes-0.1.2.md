@@ -1,7 +1,8 @@
 # Curveball 0.1.2 (pre-release de prueba)
 
-Reúne todos los cambios hechos desde la 0.1.1: menos tirones, sonido que no se corta ni se pierde, guardados más seguros,
-18 defectos corregidos en una revisión a fondo del motor y la primera versión **experimental** para Linux.
+Reúne todos los cambios hechos desde la 0.1.1: menos tirones, sonido que aguanta las escenas pesadas y no se pierde,
+guardados más seguros, una revisión a fondo del motor gráfico (público incluido) y la primera versión **experimental** para
+Linux. También corrige lo que los PR #4 y #5 habían dejado a medias; está señalado en cada punto.
 
 > [!IMPORTANT]
 > **No incluye archivos del juego.** Necesitas tu propia copia de MLB The Show 26 con la actualización **1.0.20** (la 1.0.15
@@ -28,17 +29,34 @@ Reúne todos los cambios hechos desde la 0.1.1: menos tirones, sonido que no se 
   ([PR #6](https://github.com/Manuel15160410/curveball/pull/6)). Los gráficos nuevos se preparaban en el mismo hilo que
   dibuja el juego. Ahora se preparan aparte, y lo ya visto queda listo antes de empezar la próxima vez. En la laptop donde se
   midió, el peor tramo pasó de 23 a 60 fps. La primera partida todavía puede dar algún tirón.
+- **Un aviso de memoria de vídeo que parecía un fallo** (PR #8): `dropped above 90%` era solo un ajuste que se anota al
+  arrancar. Ahora lo dice, y si la memoria llega a llenarse de verdad sale una línea distinta.
 - **Diagnósticos que trabajaban para todos los jugadores** ([PR #8](https://github.com/Manuel15160410/curveball/pull/8)):
   uno recorría texturas enteras en el hilo del juego. Ahora solo funciona si se pide.
 - **Registro lleno de líneas repetidas** ([PR #7](https://github.com/Manuel15160410/curveball/pull/7)): una misma línea se
   escribía en cada fotograma (7.655 en 4 minutos). Ahora sale una vez.
 - **Retraso de más en los controles** (PR #8): el límite de "un fotograma de atraso como máximo" había dejado de cumplirse.
 
+### Público y estadio (PR #8)
+
+- **Público con texturas equivocadas.** El juego elige la textura de cada espectador de una tabla de 173, y el traductor de
+  shaders no avisaba a la tarjeta de que esa elección cambia de un espectador a otro. Una tarjeta podía usar la de uno para
+  todo su grupo.
+- **Texturas de relleno con basura.** Cuando una textura no se puede enlazar se usa una de relleno, que nunca se limpiaba.
+  Pasaba en cada carga de estadio con una textura blanca del juego: el shader recibía el relleno en vez del blanco.
+
+Los dos fallos se reproducen en una prueba automática que falla sin el arreglo y pasa con él. **No está confirmado que sean la
+causa del público negro**: hay que mirarlo en el juego.
+
 ### Sonido
 
-- **Se distorsionaba y se cortaba en partidos, Road to the Show y Franchise**
-  ([PR #4](https://github.com/Manuel15160410/curveball/pull/4)): hay más sonido preparado por adelantado, así una escena
-  pesada no lo vacía. Falta que los jugadores afectados lo confirmen.
+- **Se distorsionaba y se cortaba en partidos, Road to the Show y Franchise.** El primer intento
+  ([PR #4](https://github.com/Manuel15160410/curveball/pull/4)) **no podía funcionar**: cambiaba una parte del sonido que MLB
+  no usa. Ahora se guardan 40 ms de sonido por delante de los 43 ms que prepara el juego. En una simulación con retrasos de 60 ms
+  por segundo, los cortes pasan de 91 en 30 segundos a ninguno. A cambio el sonido sale 40 ms más tarde. Falta que los
+  jugadores afectados lo confirmen.
+- **`TOTK_AUDIO_PREFILL_MS` ahora sí hace algo** (de 0 a 500, en milisegundos). Si aún se corta, prueba con 100 o 200.
+- **Los cortes quedan anotados en `mlb.log`** sin activar nada, como mucho una línea por minuto.
 - **Sin sonido hasta reiniciar** al desconectar los audífonos, apagarse el Bluetooth o cambiar de salida en Windows (PR #8).
   Ahora pasa solo al nuevo dispositivo, y si no hay ninguno espera a que aparezca.
 
@@ -79,6 +97,9 @@ Diez defectos del motor gráfico Vulkan. No se ha confirmado cuáles se ven en e
 - El actualizador fallaba al leer la versión publicada; corregido.
 - Las actualizaciones solo se instalan si se puede verificar su SHA-256.
 - La comprobación del procesador nombra lo que falta de verdad, y la de Vulkan usa un dispositivo real.
+- **La comprobación de Vulkan escribía fuera de su memoria** (reservaba 512 bytes para una respuesta de 824) y podía cerrarse
+  con algunas tarjetas NVIDIA. El PR #5 solo la había aislado; ahora está corregida la causa.
+- **Los paquetes ya no llevan archivos `.pyc`**, que además contenían la ruta de la carpeta de quien los creó.
 
 ### Documentación
 
@@ -92,9 +113,19 @@ Primer port nativo ([PR #5](https://github.com/Manuel15160410/curveball/pull/5))
 (incluido), instalador y actualizador propios. Esta compilación añade los iconos de botones de Xbox y PlayStation, que
 faltaban en la anterior de Linux.
 
+Corregido después del PR #5:
+
+- **Funciona de verdad con glibc 2.35.** El paquete anterior exigía 2.38, así que no arrancaba en Ubuntu 22.04. Ahora se compila
+  en ese sistema, y el script se niega a crear un paquete que pida más.
+- **Pide clang 18 y lo comprueba antes de extraer nada.** Ubuntu 22.04 y Debian 12 traen el 14, con el que la instalación fallaba
+  después de extraer 37 GB. Ahora explica cómo instalar uno más nuevo, y lo usa aunque el antiguo siga ahí.
+- **Una carpeta de solo lectura dentro de la partida guardada** impedía volver a abrir el juego.
+
+Antes de instalarla:
+
 - **No se ha jugado en un PC con Linux real**, y Steam Deck no está validada.
 - Necesita kernel 6.7 o posterior, glibc 2.35 o posterior, un controlador con Vulkan 1.3 y un procesador x86-64-v3.
-- Instala desde tu distribución: clang, lld, ninja y python3 con tkinter, numpy y lz4. Los comandos están en `README.txt`.
+- Instala desde tu distribución: clang (18 o posterior), lld, ninja y python3 con tkinter, numpy y lz4. Los comandos están en `README.txt`.
 - No tiene DLSS, FSR 3.1/4 ni la opción de sobres (Packages) sin conexión.
 - Más detalles: [docs/linux.md](https://github.com/Manuel15160410/curveball/blob/main/docs/linux.md).
 
@@ -116,6 +147,13 @@ Requisitos en Windows: procesador con AVX2, gráfica con Vulkan 1.3, 16 GB de RA
   ningún error, y la causa sigue sin conocerse. Los arreglos de texturas comprimidas de esta versión tocan lo último que
   hacía el juego en los dos casos, pero **no está confirmado que lo resuelvan**. Si te pasa, **espera 15 segundos** antes de
   cerrar el juego (así anota qué estaba esperando) y copia `mlb.log` antes de volver a abrirlo.
+- **La luz del estadio puede cambiar de golpe** entre jugadas o al cambiar de entrada. Sospechamos de nuestro propio arreglo de la
+  pausa antes de cada lanzamiento, que ahora recalcula la luz mientras juegas. Para comprobarlo, pon `MLB_WALKUP_LIGHT=0` en
+  `mlb.cfg`: si los saltos desaparecen (y vuelven las pausas cortas), cuéntanoslo.
+- **Pausas de 100 a 200 ms al cambiar de bateador en Road to the Show**, cuando el juego simula las jugadas intermedias, y de unos
+  2,5 segundos al cargar un estadio. Es trabajo del propio juego y sigue pendiente.
+- `ERROR: eg elbowGuard_jordan needs 2 dgrps` en `mlb.log`: una codera de la opción de equipamiento. No se sabe si se nota al jugar.
+- **La primera partida vuelve a preparar todos los shaders**, porque el traductor ha cambiado.
 - Algunas imágenes y luces siguen mal o faltan.
 - En equipos muy lentos el sonido aún puede cortarse en las escenas más pesadas.
 - El instalador solo acepta NSP (ni XCI ni NSZ).

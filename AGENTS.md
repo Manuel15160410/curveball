@@ -108,6 +108,10 @@ executable", "Command line"): one program to run (`Curveball.exe` starts the bui
 nothing in `%LOCALAPPDATA%` or shortcuts unless asked), and a flag for every choice (`mlb.exe --help`: every `cfg.c`
 setting is a flag). A new setting needs no extra flag code, but anything new the setup writes must stay in its folder.
 
+Without the game at hand: `.github/workflows/release-draft.yml` (Actions, by hand) builds both setups on GitHub from the
+repository alone (`tools/release_inputs.py`) and puts them on the version's **draft** release; it never publishes. The Linux
+zip must come from Ubuntu 22.04 (glibc 2.35, checked by `make_release_linux.py`), so from there or from that workflow.
+
 Publishing a version: bump `VERSION`, write `docs/release-notes-<version>.md`, commit and push, run
 `tools/make_release.py`, then `gh release create v<version> work/release/Curveball-<version>-windows.zip
 --target <full commit SHA> --title "Curveball <version>" --notes-file
