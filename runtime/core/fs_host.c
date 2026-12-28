@@ -167,6 +167,10 @@ static int remove_tree(const char *path) {
     }
     int bad = 0;
     if (kind == PLAT_FS_DIR) {
+        // curveball: on Linux nothing can be deleted from a read-only directory (Windows only refuses to delete the
+        // directory itself), so one left in the save's working copy ended every later start with a fatal error. The
+        // save probe found it once it ran without root (CI, tools/savetest).
+        plat_file_set_readonly(path, 0);
         Listing l;
         list_dir(path, &l);
         for (int i = 0; i < l.n; i++) {
