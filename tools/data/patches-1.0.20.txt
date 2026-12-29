@@ -65,3 +65,15 @@ site walkup_light  main  108bbc0  52828408  b94d3c09  12167929  b90d3c09  528284
 #   bl f_7000e54c00   ->   nop
 set  walkup_leaders  MLB_WALKUP_LEADERS  1
 site walkup_leaders  main  e53808  940004fe  d503201f
+
+# Set audio_ftz: denormal numbers in the game's sound mixer.
+#
+# The mixer thread (f_7001b46910, "AudioTVOutput", priority 36) runs reverbs and filters with feedback. Once their input
+# goes quiet the state decays into denormal floats and stays there (f_7001b68800 settles at -1.26e-44). The game never
+# sets FPCR.FZ, and an x86 CPU takes a slow path for every such operation: that filter goes from 0.99 to 15.2 us per
+# block. The mixer then falls behind (silence in audout) and holds its core, and lower-priority threads on it starve: in a
+# player's log one that had just been given a sound engine lock did not run, and the main thread waited for that lock
+# for 178 s. docs/audio-denormals.md. The site sets FZ for this thread only (x9 is dead there: the next read follows a load).
+#   mov x19, x0   ->   mov x19, x0 ; mov w9, #0x1000000 ; msr fpcr, x9
+set  audio_ftz  MLB_AUDIO_FTZ  1
+site audio_ftz  main  1b46940  aa0003f3  aa0003f3  52a02009  d51b4409
