@@ -1,6 +1,7 @@
 # Curveball 0.1.2 (pre-release de prueba)
 
-Reúne todos los cambios hechos desde la 0.1.1: menos tirones, sonido que aguanta las escenas pesadas y no se pierde,
+Reúne todos los cambios hechos desde la 0.1.1: menos tirones, un arreglo para los congelamientos de minutos, sonido que
+aguanta las escenas pesadas y no se pierde,
 guardados más seguros, una revisión a fondo del motor gráfico (público incluido) y la primera versión **experimental** para
 Linux. También corrige lo que los PR #4 y #5 habían dejado a medias; está señalado en cada punto.
 
@@ -11,8 +12,9 @@ Linux. También corrige lo que los PR #4 y #5 habían dejado a medias; está se�
 > Diego Studio, MLB ni Nintendo.
 
 > [!NOTE]
-> **Es una versión de prueba.** Los arreglos de la revisión a fondo se comprobaron con pruebas automáticas, pero **todavía no
-> jugando**. Si algo va mal, copia `MLBTS\logs\mlb.log` y abre un informe.
+> **Es una versión de prueba.** Se ha jugado más de 5 horas en un solo PC (Windows, RTX 4060 de portátil, juego 1.0.20) sin
+> congelamientos. Muchos arreglos de la revisión a fondo solo se han comprobado con pruebas automáticas, no uno por uno
+> jugando. Si algo va mal, copia `MLBTS\logs\mlb.log` y abre un informe.
 
 ## Descargas
 
@@ -20,6 +22,18 @@ Linux. También corrige lo que los PR #4 y #5 habían dejado a medias; está se�
 |---|---|
 | `Curveball-0.1.2-windows.zip` | Windows 10 u 11 de 64 bits. Contiene `Curveball.exe` |
 | `Curveball-0.1.2-linux.zip` | Linux, **EXPERIMENTAL** |
+
+## Novedades
+
+- **Primera versión para Linux** (experimental), con su propio instalador y actualizador. Más abajo están los detalles.
+- **Gráficos preparados en segundo plano.** Lo que ya viste queda guardado y listo antes de empezar la próxima vez.
+- **El registro explica los congelamientos.** Si el juego pasa 10 segundos sin dibujar, `mlb.log` anota qué estaba esperando
+  cada parte. El tiempo se cambia con `MLB_FREEZE_REPORT` (0 lo apaga). También anota cuándo se pierde el foco.
+- **Ajustes nuevos de sonido** en `mlb.cfg`: `MLB_AUDIO_FTZ` (arreglo de los congelamientos, activado) y
+  `TOTK_AUDIO_PREFILL_MS` (más margen contra los cortes).
+- **Cambio de salida de sonido sin reiniciar** en Windows.
+- **Instalador más estricto:** comprueba el procesador, Vulkan y el SHA-256 de cada actualización antes de instalar.
+- **Pruebas automáticas** del motor gráfico, el sonido, los guardados y el instalador en cada cambio del proyecto.
 
 ## Qué se corrigió y cómo se notaba al jugar
 
@@ -44,7 +58,8 @@ Linux. También corrige lo que los PR #4 y #5 habían dejado a medias; está se�
   todo su grupo.
 - **Texturas de relleno con basura.** Cuando una textura no se puede enlazar se usa una de relleno, que nunca se limpiaba.
   Pasaba en cada carga de estadio con una textura blanca del juego: el shader recibía el relleno en vez del blanco.
-  El arreglo vale también cuando esa textura solo existe en la memoria de la tarjeta.
+  El arreglo vale también cuando esa textura solo existe en la memoria de la tarjeta
+  ([PR #9](https://github.com/Manuel15160410/curveball/pull/9)).
 
 Los dos fallos se reproducen en una prueba automática que falla sin el arreglo y pasa con él. **No está confirmado que sean la
 causa del público negro**: hay que mirarlo en el juego.
@@ -57,7 +72,8 @@ causa del público negro**: hay que mirarlo en el juego.
   por segundo, los cortes pasan de 91 en 30 segundos a ninguno. A cambio el sonido sale 40 ms más tarde. Falta que los
   jugadores afectados lo confirmen.
 - **`TOTK_AUDIO_PREFILL_MS` ahora sí hace algo** (de 0 a 500, en milisegundos). Si aún se corta, prueba con 100 o 200.
-- **El juego se congelaba minutos y la narración se perdía durante los partidos** (solo en la 1.0.20). Cuando el sonido quedaba
+- **El juego se congelaba minutos y la narración se perdía durante los partidos**
+  ([PR #10](https://github.com/Manuel15160410/curveball/pull/10), solo en la 1.0.20). Cuando el sonido quedaba
   en silencio, el eco del estadio seguía calculando con números casi nulos, unas 15 veces más lentos en un PC, y podía dejar
   esperando al resto del juego. Un jugador que sufría congelamientos de hasta 3 minutos jugó después más de 5 horas en dos
   sesiones sin ninguno, y con 14 milésimas de sonido cortado en total. Solo se ha probado en ese PC. Se puede quitar con
@@ -158,6 +174,9 @@ Requisitos en Windows: procesador con AVX2, gráfica con Vulkan 1.3, 16 GB de RA
   `mlb.cfg`: si los saltos desaparecen (y vuelven las pausas cortas), cuéntanoslo.
 - **Pausas de 100 a 200 ms al cambiar de bateador en Road to the Show**, cuando el juego simula las jugadas intermedias, y de unos
   2,5 segundos al cargar un estadio. Es trabajo del propio juego y sigue pendiente.
+- **Una base por bolas con un corredor en primera se vio mal** una vez en Road to the Show; el partido siguió con normalidad. La
+  causa no se conoce. Si te pasa, un vídeo corto y `mlb.log` ayudan mucho.
+- **El arreglo de los congelamientos de minutos no está en la 1.0.15.**
 - `ERROR: eg elbowGuard_jordan needs 2 dgrps` en `mlb.log`: una codera de la opción de equipamiento. No se sabe si se nota al jugar.
 - **La primera partida vuelve a preparar todos los shaders**, porque el traductor ha cambiado.
 - Algunas imágenes y luces siguen mal o faltan.
