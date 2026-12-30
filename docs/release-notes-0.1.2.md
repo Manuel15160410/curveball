@@ -57,6 +57,11 @@ causa del público negro**: hay que mirarlo en el juego.
   por segundo, los cortes pasan de 91 en 30 segundos a ninguno. A cambio el sonido sale 40 ms más tarde. Falta que los
   jugadores afectados lo confirmen.
 - **`TOTK_AUDIO_PREFILL_MS` ahora sí hace algo** (de 0 a 500, en milisegundos). Si aún se corta, prueba con 100 o 200.
+- **El juego se congelaba minutos y la narración se perdía durante los partidos** (solo en la 1.0.20). Cuando el sonido quedaba
+  en silencio, el eco del estadio seguía calculando con números casi nulos, unas 15 veces más lentos en un PC, y podía dejar
+  esperando al resto del juego. Un jugador que sufría congelamientos de hasta 3 minutos jugó después más de 5 horas en dos
+  sesiones sin ninguno, y con 14 milésimas de sonido cortado en total. Solo se ha probado en ese PC. Se puede quitar con
+  `MLB_AUDIO_FTZ=0` en `mlb.cfg`. Detalles: [docs/audio-denormals.md](https://github.com/Manuel15160410/curveball/blob/main/docs/audio-denormals.md).
 - **Los cortes quedan anotados en `mlb.log`** sin activar nada, como mucho una línea por minuto.
 - **Sin sonido hasta reiniciar** al desconectar los audífonos, apagarse el Bluetooth o cambiar de salida en Windows (PR #8).
   Ahora pasa solo al nuevo dispositivo, y si no hay ninguno espera a que aparezca.

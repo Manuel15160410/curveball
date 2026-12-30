@@ -20,6 +20,16 @@ keeps it there. The game leaves FPCR.FZ clear, which costs little on the console
 | signal | 0.99 us | 0.99 us |
 | silence after a signal | 15.20 us (state stuck at -1.26e-44) | 0.99 us |
 
+## In play, with the patch
+The same player, PC and game version, two sessions with a build of this branch (`audio_ftz on` in both logs):
+
+| | before | session 1 | session 2 |
+| --- | --- | --- | --- |
+| length | - | 2 h 16 min | 2 h 52 min |
+| freezes | 1 (178 s) | 0 | 0 |
+| sound card ran dry | up to 12 s in one log line | 9 ms in all | 5 ms in all, at start |
+
 ## What is not proven
-The log does not record the filters' values, so denormals in that very freeze are inferred from the thread, the function
-and the measurement. A NaN in the filter state is slow too, and FZ does not help there. It has to be confirmed in play.
+The log does not record the filters' values, so denormals in that very freeze are inferred from the thread, the function,
+the measurement and the two sessions above. The freeze was occasional and only one PC has been tried. A NaN in the filter
+state is slow too, and FZ does not help there.
