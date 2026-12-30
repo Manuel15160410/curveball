@@ -1,4 +1,4 @@
-# Curveball 0.1.2 (pre-release de prueba)
+# Curveball 0.1.2
 
 Reúne todos los cambios hechos desde la 0.1.1: menos tirones, un arreglo para los congelamientos de minutos, sonido que
 aguanta las escenas pesadas y no se pierde,
@@ -12,7 +12,7 @@ Linux. También corrige lo que los PR #4 y #5 habían dejado a medias; está se�
 > Diego Studio, MLB ni Nintendo.
 
 > [!NOTE]
-> **Es una versión de prueba.** Se ha jugado más de 5 horas en un solo PC (Windows, RTX 4060 de portátil, juego 1.0.20) sin
+> **Qué se ha probado.** Se ha jugado más de 5 horas en un solo PC (Windows, RTX 4060 de portátil, juego 1.0.20) sin
 > congelamientos. Muchos arreglos de la revisión a fondo solo se han comprobado con pruebas automáticas, no uno por uno
 > jugando. Si algo va mal, copia `MLBTS\logs\mlb.log` y abre un informe.
 
@@ -156,7 +156,8 @@ Antes de instalarla:
 - **Nueva:** descomprime el zip y abre `Curveball.exe` (en Linux, `./Curveball`). Pulsa **Install**, espera unos 10 minutos y
   pulsa **Play**. Windows puede avisar de que no conoce el programa, porque no está firmado: **Más información** y **Ejecutar
   de todas formas**.
-- **Desde la 0.1.0 o 0.1.1:** el lanzador no la ofrece sola, por ser una pre-release. Haz una copia de `MLBTS\profile` (tus
+- **Desde la 0.1.0 o 0.1.1:** esas versiones no avisan de que hay una nueva, por un fallo ya corregido en esta. Descárgala a
+  mano. Haz una copia de `MLBTS\profile` (tus
   guardados), abre el `Curveball.exe` nuevo, elige tu carpeta `MLBTS` actual y pulsa **Update**. No necesita otra vez los
   archivos del juego.
 

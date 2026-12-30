@@ -37,8 +37,9 @@ How the setup and the release process work: [docs/release.md](docs/release.md).
 
 ### Linux
 
-A native Linux port is in progress on the `linux`/`audit-linux` branches (not released yet): the runtime builds and
-runs with SDL3 and Vulkan, and a `Curveball-<version>-linux.zip` setup is produced by
+An **experimental** native Linux setup is released since 0.1.2: download `Curveball-<version>-linux.zip` from
+[Releases](https://github.com/Manuel15160410/curveball/releases) and run `./Curveball`. It has not been played on a real
+Linux PC yet. The runtime uses SDL3 and Vulkan, and the setup is made by
 `tools/make_release_linux.py`. On Linux you also need: kernel 6.7+ (the write watch), glibc 2.35+, and clang 18+, lld,
 ninja, python3 with tkinter, numpy and lz4 from your distribution. What is verified, and what is not (Steam Deck
 included), is in [docs/linux.md](docs/linux.md).
@@ -71,7 +72,7 @@ You also need: the base game and the 1.0.20 (or 1.0.15) update as `.nsp` dumps f
 | Doc | What it covers |
 |---|---|
 | [docs/release.md](docs/release.md) | How the setup/launcher and releases work |
-| [docs/release-notes-0.1.1.md](docs/release-notes-0.1.1.md) | What changed in the latest release |
+| [docs/release-notes-0.1.2.md](docs/release-notes-0.1.2.md) | What changed in the latest release (in Spanish) |
 | [docs/runtime-port.md](docs/runtime-port.md) | Porting notes: boot sequence, services, IPC |
 | [docs/graphics-plan.md](docs/graphics-plan.md) | NVN/Vulkan graphics stack notes |
 | [docs/frame-rate.md](docs/frame-rate.md) | Frame pacing and the frame-rate limit |
