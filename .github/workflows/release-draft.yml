@@ -1,0 +1,121 @@
+# curveball: builds both setups from a commit and puts them on an unpublished release. It never publishes one: without a
+# draft of that version it stops. Started by hand (Actions, or `gh workflow run release-draft.yml`). On a pull request that
+# touches the setup or how it is made it only builds and tests both, and uploads nothing.
+#
+# The runtime library and the shader translator are compiled here, from the repository; no game file is involved
+# (tools/release_inputs.py). Windows builds and starts the setup on Windows; Linux is built on Ubuntu 22.04, the oldest
+# system the README names.
+name: Release draft
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/release-draft.yml'
+      - 'tools/make_release*.py'
+      - 'tools/release_inputs.py'
+      - 'installer/**'
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # drafts are only visible to a token that may write
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: The draft of this version
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(tr -d '\r\n' < VERSION)"
+          draft=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq ".[] | select(.tag_name == \"$tag\") | .draft")
+          [ "$draft" = "true" ] || { echo "$tag is not a draft (${draft:-no release}): nothing is uploaded"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: draft
+    if: ${{ !cancelled() && needs.draft.result != 'failure' }}
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: python -m pip install --quiet numpy lz4 pillow
+      - name: Shader translator
+        run: python -I tools/build_xlate.py
+      - name: Headers, SDL3 and the inputs that come from the game
+        run: |
+          python -I tools/fetch_deps.py --no-import-lib
+          python -I tools/release_inputs.py
+      - name: The setup
+        run: python -I tools/make_release.py
+      - name: Onto the draft
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum work/release/*-windows.zip
+          gh release upload "${{ needs.draft.outputs.tag }}" work/release/*-windows.zip --clobber
+
+  linux:
+    needs: draft
+    if: ${{ !cancelled() && needs.draft.result != 'failure' }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build cmake python3-tk python3-pip xvfb libvulkan-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev libdrm-dev libgbm-dev libegl1-mesa-dev libgl1-mesa-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libdbus-1-dev libudev-dev libibus-1.0-dev
+          curl -sSfL https://apt.llvm.org/llvm.sh -o llvm.sh
+          sudo bash llvm.sh 18
+          mkdir -p "$HOME/llvm18"
+          for t in clang clang++ ld.lld lld llvm-ar; do ln -sf "/usr/bin/$t-18" "$HOME/llvm18/$t"; done
+          echo "$HOME/llvm18" >> "$GITHUB_PATH"
+          sudo /usr/bin/python3 -m pip install --quiet numpy lz4 pillow
+      - name: SDL 3.4.18
+        run: |
+          curl -sSfLO https://github.com/libsdl-org/SDL/releases/download/release-3.4.18/SDL3-3.4.18.tar.gz
+          echo "9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3  SDL3-3.4.18.tar.gz" | sha256sum -c
+          mkdir -p work/sdl work/deps/lib
+          tar -xzf SDL3-3.4.18.tar.gz -C work/sdl --strip-components=1
+          cmake -S work/sdl -B work/sdl/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build work/sdl/build
+          cp -L work/sdl/build/libSDL3.so.0 work/deps/lib/libSDL3.so.0
+          strip --strip-unneeded work/deps/lib/libSDL3.so.0
+      - name: Shader translator, headers and the inputs that come from the game
+        run: |
+          /usr/bin/python3 -I tools/build_xlate.py
+          /usr/bin/python3 -I tools/fetch_deps.py
+          /usr/bin/python3 -I tools/release_inputs.py
+      - name: The setup
+        run: /usr/bin/python3 -I tools/make_release_linux.py
+      - name: Onto the draft
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum work/release/*-linux.zip
+          gh release upload "${{ needs.draft.outputs.tag }}" work/release/*-linux.zip --clobber

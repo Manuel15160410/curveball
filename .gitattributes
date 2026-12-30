@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.png binary
+*.ico binary
+tools/vendor/** -text
+tools/xlate/patches/*.patch -text
