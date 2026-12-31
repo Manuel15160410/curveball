@@ -13,6 +13,7 @@ import time
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import quoteattr
 
+import login
 from core import log
 from handlers import service
 
@@ -42,7 +43,9 @@ for _m in (17078, 17701, 17079, 17700, 17072, 17699, 17697, 17703, 17698, 17702,
 def _catalog(romfs):
     rtts = romfs / 'FRONTEND' / 'RTTS'
     root = ET.parse(rtts / 'INVENTORYDATA.XML').getroot()
-    eq = [i for i in root.iter('item') if i.get('type_id') == '2']
+    # Diamond Dynasty's bat skins and socks (dd_cosmetics, ids 860000-869999) share this file; they are not
+    # Road to the Show equipment, so its packs never give them.
+    eq = [i for i in root.iter('item') if i.get('type_id') == '2' and not 860000 <= int(i.get('id', 0)) < 870000]
     by_rarity = {}
     for i in eq:
         by_rarity.setdefault(int(i.get('rarity_id', 0)), []).append(int(i.get('id')))
@@ -100,7 +103,7 @@ def attrs(**kv):
 # the login straight on (ol_OnlineEntry -> ol_RewardPopup) instead of the Code of Conduct.
 @service('mlb_login.post_update')
 def post_update(conn, p):
-    return ('<player_profile player_id="1" player_name="OfflinePlayer"/>', 0, 'OK',
+    return (f'<player_profile player_id="1" player_name={quoteattr(login.ACCOUNT.username)}/>', 0, 'OK',
             'is_eula_accepted="true" is_gdpr="false" gdpr_response="1"')
 
 

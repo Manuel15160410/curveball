@@ -6,7 +6,7 @@ Thank you for your interest in contributing to the native Windows port of **MLB 
 
 - **Supported versions:** Switch versions **1.0.20** (primary) and **1.0.15**. A change that touches game addresses
   must work on both (`tools/addrmap.py` finds a 1.0.15 address in 1.0.20). Do not target other versions.
-- **Playable scope:** Offline play only (Exhibition, Road to the Show, Franchise, menus, and local saves). Online play and Diamond Dynasty are out of scope.
+- **Playable scope:** Offline play only (Exhibition, Road to the Show, Franchise, Diamond Dynasty against the CPU, menus, and local saves). Online play is out of scope.
 - **Current focus:** Graphics correctness (missing/wrong images, lighting) and performance.
 
 ## Repository and Asset Safety

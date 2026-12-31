@@ -16,7 +16,9 @@ data or assets, and no file built from them**: no `mlb.exe`, no generated C or i
    press **Install**. Options: shortcuts (off); NVIDIA DLSS (on a GeForce RTX) and AMD FSR (on any AMD, NVIDIA or Intel card) are
    downloaded without asking for the graphics card the setup finds,
    copy the Ryujinx save (on when Ryujinx has one and the install has none), Road to the Show equipment offline
-   and Road to the Show packages offline (both off; the launcher screen can add or remove them later).
+   Road to the Show packages offline
+   and, on Windows, Diamond Dynasty offline (`docs/diamond-dynasty.md`; all off; the launcher screen can add or remove them
+   later).
 3. Waits about 10 minutes (on the dev PC: 4 for the 37 GB of game data, 1 to lift, 3 to compile).
 4. Presses **Play**. Next time, `Curveball.exe` starts the game at once, without a window. Its launcher screen
    (Play, Update, Repair, Import Ryujinx save, Open install folder) opens when there is something to do (a rebuild, a
