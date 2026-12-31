@@ -19,11 +19,11 @@ A static recompilation of **MLB The Show 26** (Switch 1.0.20; 1.0.15 also works)
 
 | | |
 |---|---|
-| Playable | Exhibition, Road to the Show, Franchise, menus, local saves — offline |
+| Playable | Exhibition, Road to the Show, Franchise, menus, local saves — offline. Diamond Dynasty against the CPU, as a setup option (new in 0.1.3) |
 | Game versions | 1.0.20 (latest) and 1.0.15 |
 | Currently working on | Graphics correctness (some images/lighting), performance |
 
-Out of scope: online play and Diamond Dynasty.
+Out of scope: online play, Diamond Dynasty's online modes included.
 
 ## Quick start
 
@@ -49,6 +49,7 @@ included), is in [docs/linux.md](docs/linux.md).
 - **Native Windows** executable; **Vulkan 1.3** renderer; Switch shaders translated at run time.
 - Switch saves as-is; a **Ryujinx save** can be imported (setup option, or `mlb.exe --import-save`).
 - **Offline Road to the Show** purchases and packs: full equipment catalog with pictures from the start, or a local pack server — off by default.
+- **Diamond Dynasty offline** (Windows, off by default): your own team, cards, packs and programs against the CPU, on a server on your PC, with automatic backups of your team. Guide in Spanish: [docs/diamond-dynasty.md](docs/diamond-dynasty.md).
 - **Controllers**: Xbox and PlayStation (SDL3), one player per pad (up to 4) for local multiplayer; XInput mode optional; keyboard and mouse supported.
 - **Graphics**: DLSS / DLAA, FSR 3.1 / FSR 4, FSR 1, HDR10, anisotropic filtering, colour presets, resolution/render-scale options, field-of-view.
 - **Audio**: software-mixed 5.1 through WASAPI.
@@ -72,7 +73,8 @@ You also need: the base game and the 1.0.20 (or 1.0.15) update as `.nsp` dumps f
 | Doc | What it covers |
 |---|---|
 | [docs/release.md](docs/release.md) | How the setup/launcher and releases work |
-| [docs/release-notes-0.1.2.md](docs/release-notes-0.1.2.md) | What changed in the latest release (in Spanish) |
+| [docs/release-notes-0.1.3.md](docs/release-notes-0.1.3.md) | What changed in the latest release (in Spanish) |
+| [docs/diamond-dynasty.md](docs/diamond-dynasty.md) | Diamond Dynasty offline: install, play, backups, problems (in Spanish) |
 | [docs/runtime-port.md](docs/runtime-port.md) | Porting notes: boot sequence, services, IPC |
 | [docs/graphics-plan.md](docs/graphics-plan.md) | NVN/Vulkan graphics stack notes |
 | [docs/frame-rate.md](docs/frame-rate.md) | Frame pacing and the frame-rate limit |

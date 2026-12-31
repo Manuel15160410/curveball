@@ -19,8 +19,8 @@ goes to the log (default <install folder>/logs/packages-server.log).
 certificate made before the first game. It fails when the game data has no equipment to give (tools/equipment).
 
 --child is how the runtime starts it: the folders come as lines on standard input ("romfs <the game's romfs folder>",
-"data <folder>", "log <file>", then "start"), and the server ends when its standard input closes, which it does when
-the game ends, however it ends.
+"data <folder>", "log <file>", "logos 1" from a game with the patch set dd_logos, then "start"), and the server ends
+when its standard input closes, which it does when the game ends, however it ends.
 
 Standard library only.
 """
@@ -43,6 +43,7 @@ import core  # noqa: E402
 from core import HANDLERS, log  # noqa: E402
 
 PING_EVERY = 8.0            # the client drops a link after 20 s with nothing received
+PATIENCE = 20.0             # seconds for a start with many new card pictures: the runtime waits 30 for "ready"
 
 
 class State:
@@ -115,14 +116,21 @@ class Conn:
                         self.alive = False
 
     def run(self):
+        try:
+            first = self.sock.recv(65536)
+        except (OSError, ssl.SSLError) as e:
+            log(f'{self.tag()} connection error: {e}')
+            first = b''
+        if first[:4] in (b'GET ', b'HEAD'):      # an HTTPS download on the game's port (ddbridge rosters)
+            self.kind = 'http'
+            return self.http(first)
         threading.Thread(target=self.pinger, daemon=True).start()
         try:
-            while self.alive:
-                data = self.sock.recv(65536)
-                if not data:
-                    break
+            data = first
+            while self.alive and data:
                 for mid, body in self.dec.feed(data):
                     self.dispatch(mid, body)
+                data = self.sock.recv(65536)
         except (OSError, ssl.SSLError, ValueError) as e:
             log(f'{self.tag()} connection error: {e}')
         finally:
@@ -132,6 +140,36 @@ class Conn:
             except OSError:
                 pass
             log(f'{self.tag()} closed')
+
+    def http(self, data):
+        """One HTTP request: a download ddbridge offers, or 404. Then the connection closes."""
+        import ddbridge
+        try:
+            while b'\r\n\r\n' not in data and len(data) < 16384:
+                more = self.sock.recv(4096)
+                if not more:
+                    break
+                data += more
+            line = data.split(b'\r\n', 1)[0].decode('latin-1')
+            method, path = (line.split(' ') + ['', ''])[:2]
+            path = path.split('?', 1)[0]
+            if path.startswith(('http://', 'https://')):
+                path = '/' + path.split('/', 3)[-1]
+            body = ddbridge.download(path)
+            status = '200 OK' if body is not None else '404 Not Found'
+            body = body if body is not None else b''
+            head = (f'HTTP/1.1 {status}\r\nContent-Type: application/zip\r\nContent-Length: {len(body)}\r\n'
+                    'Connection: close\r\n\r\n').encode('ascii')
+            self.sock.sendall(head + (body if method != 'HEAD' else b''))
+            log(f'{self.tag()} {method} {path} -> {status} ({len(body)} B)')
+        except (OSError, ssl.SSLError, ValueError) as e:
+            log(f'{self.tag()} connection error: {e}')
+        finally:
+            self.alive = False
+            try:
+                self.sock.close()
+            except OSError:
+                pass
 
     def dispatch(self, mid, body):
         if mid == codec.MSG_HEARTBEAT:
@@ -159,6 +197,25 @@ class Server:
         self.sock.bind(('127.0.0.1', port))     # this PC only; port 0: any free one
         self.sock.listen(16)
         self.port = self.sock.getsockname()[1]
+        self.http_sock, self.http_port = None, None
+
+    def serve_plain_http(self):
+        """A second listener, plain HTTP on 127.0.0.1, for downloads the game makes outside its TLS login
+        (ddbridge rosters). -> its port."""
+        self.http_sock = socket.socket()
+        self.http_sock.bind(('127.0.0.1', 0))
+        self.http_sock.listen(8)
+        self.http_port = self.http_sock.getsockname()[1]
+
+        def loop():
+            while True:
+                try:
+                    raw, _ = self.http_sock.accept()
+                except OSError:
+                    return
+                threading.Thread(target=lambda r=raw: Conn(r, self).run(), daemon=True).start()
+        threading.Thread(target=loop, daemon=True).start()
+        return self.http_port
 
     def serve(self):
         while True:
@@ -179,11 +236,15 @@ class Server:
 
     def close(self):
         self.sock.close()
+        if self.http_sock is not None:
+            self.http_sock.close()
 
 
-def start(romfs, data, port=0):
-    """A listening Server for the game files in `romfs`, keeping its state and certificate in `data`."""
+def start(romfs, data, port=0, until=None):
+    """A listening Server for the game files in `romfs`, keeping its state and certificate in `data`. `until`: when
+    to leave what can wait (ddbridge.init)."""
     import handlers  # noqa: F401  (registers the message handlers)
+    import login
     import services
     data.mkdir(parents=True, exist_ok=True)
     cert_file, key_file = data / 'cert.pem', data / 'key.pem'
@@ -191,11 +252,18 @@ def start(romfs, data, port=0):
         log(f'made a certificate for this PC: {cert_file}')
     state = State(data / 'state.json')
     services.init(romfs, state)
-    return Server(state, cert_file, key_file, port), cert_file
+    login.set_name(data)
+    import ddbridge
+    ddbridge.init(romfs, data, until)
+    srv = Server(state, cert_file, key_file, port)
+    if ddbridge.ROSTERS and ddbridge.SETTINGS.get('roster_download', False):
+        log(f'plain HTTP for downloads on 127.0.0.1:{srv.serve_plain_http()}')
+    return srv, cert_file
 
 
 def child_settings(stdin):
-    """The runtime's lines on standard input, up to "start": -> {'romfs': Path, 'data': Path, 'log': Path}."""
+    """The runtime's lines on standard input, up to "start": -> {'romfs': Path, 'data': Path, 'log': Path, 'logos':
+    True}; the last only when it was said."""
     got = {}
     for raw in iter(stdin.readline, b''):
         key, _, value = raw.decode('utf-8').strip().partition(' ')
@@ -203,6 +271,8 @@ def child_settings(stdin):
             break
         if key in ('romfs', 'data', 'log') and value:
             got[key] = Path(value)
+        elif key == 'logos':
+            got[key] = value == '1'     # Fastball's patch set dd_logos is in the game (dd_logo.py)
     missing = [k for k in ('romfs', 'data', 'log') if k not in got]
     if missing:
         raise SystemExit(f'failed the runtime did not say: {", ".join(missing)}')
@@ -228,9 +298,12 @@ def main():
     ap.add_argument('--child', action='store_true', help='started by the runtime: see above')
     ap.add_argument('--check', action='store_true', help='start, say whether it works, and end')
     a = ap.parse_args()
+    began = time.monotonic()
     if a.child:
         got = child_settings(sys.stdin.buffer)
         romfs, data, log_file = got['romfs'], got['data'], got['log']
+        import dd_logo
+        dd_logo.EXACT = got.get('logos', False)
     elif a.game:
         romfs = a.game / 'game' / 'romfs'
         data = a.data or a.game / 'profile' / 'offline-packages'
@@ -240,7 +313,7 @@ def main():
     try:
         log_file.parent.mkdir(parents=True, exist_ok=True)
         core.LOGF = open(log_file, 'w', encoding='utf-8')
-        server, cert_file = start(romfs, data, a.port)
+        server, cert_file = start(romfs, data, a.port, began + PATIENCE if a.child else None)
         if a.check:
             import services
             items = sum(map(len, services.BY_RARITY.values()))
@@ -248,7 +321,13 @@ def main():
                 raise RuntimeError('the game data has no Road to the Show equipment for the packs to give '
                                    '(tools/equipment adds it)')
             server.close()
-            print(f'the server works: {items} equipment items for the packs, certificate {cert_file}', flush=True)
+            import ddbridge
+            dd_note = (f'Diamond Dynasty with {len(ddbridge.DD.cards)} cards' if ddbridge.DD is not None
+                       else 'no Diamond Dynasty (see the log)')
+            if ddbridge.DD is not None:
+                dd_note += f', settings {ddbridge.SETTINGS or "none"}'
+            print(f'the server works: {items} equipment items for the packs, {dd_note}, certificate {cert_file}',
+                  flush=True)
             return
     except Exception as e:
         why = f'{type(e).__name__}: {e}'

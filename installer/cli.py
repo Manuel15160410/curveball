@@ -114,6 +114,11 @@ def main(argv=None):
     ap.add_argument('--no-packages', action='store_true',
                     help='take the packages out again; this unlocks all equipment items in every Road to the Show '
                          'save')
+    ap.add_argument('--diamond-dynasty', action='store_true',
+                    help='Diamond Dynasty offline on the packages server (adds the packages): downloads the public '
+                         'card list, card pictures and item lists from theshow.com, up to an hour the first time')
+    ap.add_argument('--no-diamond-dynasty', action='store_true',
+                    help="turn Diamond Dynasty off again (the player's team and the downloads stay)")
     ap.add_argument('--launcher', action='store_true',
                     help='run by a launcher: progress lines instead of JSON events')
     args = ap.parse_args(argv)
@@ -138,7 +143,8 @@ def main(argv=None):
     # curveball: these options have no Linux equivalent yet (docs/linux.md); warn instead of failing, or of
     # doing nothing with them without a word
     if layouts.LINUX:
-        for flag, what in ((args.dlss, 'DLSS'), (args.fsr, 'FSR'), (args.packages, 'packages')):
+        for flag, what in ((args.dlss, 'DLSS'), (args.fsr, 'FSR'), (args.packages, 'packages'),
+                           (args.diamond_dynasty, 'Diamond Dynasty')):
             if flag:
                 rep.warning(f'{what}: not available on Linux yet; the flag is ignored')
     t0 = time.monotonic()

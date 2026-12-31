@@ -2,8 +2,8 @@
 
 Native Windows x86-64 static recompilation of **MLB The Show 26 for Switch, version 1.0.20** (the dev tree's version; 1.0.15 stays supported, see "Game
 versions" below; no other versions).
-Goal: offline play (exhibition, Road to the Show, Franchise, menus, local saves). Online and Diamond Dynasty are out of
-scope. Status: boots, menus, RTTS and full matches run at 60 fps on the dev machine (Ryzen 5 5600X, RTX 3060 Ti,
+Goal: offline play (exhibition, Road to the Show, Franchise, menus, local saves, and Diamond Dynasty against the CPU as a
+setup option: `tools/packages/README-DD.md`). Online play is out of scope. Status: boots, menus, RTTS and full matches run at 60 fps on the dev machine (Ryzen 5 5600X, RTX 3060 Ti,
 Windows 11). Most current work is graphics correctness (wrong or missing images, lighting) and performance.
 
 ## How the user works (read first)
