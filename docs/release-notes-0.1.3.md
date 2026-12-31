@@ -38,7 +38,7 @@ Ranked, Battle Royale, Events, Co-op y jugar contra amigos no están disponibles
 
 ### Qué tiene de propio
 
-La base es el trabajo de **ChronoRixun** (show26-pc) y **rad1n5ky** (Fastball). Curveball añade:
+El servidor parte de código abierto con licencia MIT (créditos en `THIRD_PARTY_NOTICES.md`). Curveball añade:
 
 - **Copias de seguridad automáticas de tu equipo.** Si el archivo se daña, por ejemplo por un apagón, vuelve solo a la última
   copia buena.
@@ -53,16 +53,16 @@ La base es el trabajo de **ChronoRixun** (show26-pc) y **rad1n5ky** (Fastball). 
 ## Lentitud en gráficas Intel
 
 En algunas gráficas integradas Intel el juego bajaba a entre 7 y 22 fps, con congelamientos de varios segundos. Un registro de
-diagnóstico anotaba lo mismo una y otra vez hasta frenar el dibujado. Ahora lo anota una sola vez. El arreglo es de **rad1n5ky**
-([Fastball #56](https://github.com/sam110411/fastball/pull/56)). En el PC donde se midió, quitar ese registro dejó el juego en
+diagnóstico anotaba lo mismo una y otra vez hasta frenar el dibujado. Ahora lo anota una sola vez.
+En el PC donde se midió, quitar ese registro dejó el juego en
 27 a 32 fps.
 
 ## Qué se ha comprobado y qué no
 
 - **Comprobado:** las pruebas automáticas del servidor con los equipos reales de la 1.0.20, el instalador simulado y la
   compilación completa del juego.
-- **Todavía no:** nadie ha jugado una partida de Diamond Dynasty en Curveball. Sus autores sí lo jugaron en Fastball 0.2.2 con la
-  1.0.20. En la 1.0.15 no se ha probado.
+- **Todavía no:** nadie ha jugado una partida de Diamond Dynasty en Curveball. La base sí se ha
+  jugado en otro port, con la 1.0.20. En la 1.0.15 no se ha probado.
 - El arreglo de Intel no se ha probado en una gráfica Intel con Curveball.
 
 ## Cómo actualizar
